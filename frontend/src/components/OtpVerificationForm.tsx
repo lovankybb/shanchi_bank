@@ -1,0 +1,124 @@
+import { useEffect, useRef, useState } from 'react';
+import type { OtpChallenge } from '../types/auth';
+import { attachAccessibleValidation, validateFormOrFocusFirst } from '../utils/formAria';
+import { TextFormField } from './FormField';
+import { OtpChallengeBanner } from './OtpChallengeBanner';
+import { Button } from './ui';
+
+interface OtpVerificationFormProps {
+  challenge: OtpChallenge;
+  description: string;
+  loading: boolean;
+  onVerify: (otp: string) => Promise<void>;
+  onResend: () => Promise<void>;
+  onBack: () => void;
+}
+
+export function OtpVerificationForm({
+  challenge,
+  description,
+  loading,
+  onVerify,
+  onResend,
+  onBack,
+}: OtpVerificationFormProps) {
+  const [otp, setOtp] = useState('');
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const otpInputRef = useRef<HTMLInputElement | null>(null);
+  const otpAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!formRef.current) return;
+    return attachAccessibleValidation(formRef.current);
+  }, []);
+
+  const stopSmsOtpListener = () => {
+    if (otpAbortRef.current) {
+      otpAbortRef.current.abort();
+      otpAbortRef.current = null;
+    }
+  };
+
+  const startSmsOtpListener = async () => {
+    if (!('OTPCredential' in window)) return;
+    stopSmsOtpListener();
+    const ac = new AbortController();
+    otpAbortRef.current = ac;
+    try {
+      const cred = await (navigator.credentials as unknown as {
+        get: (opts: { otp: { transport: string[] }; signal: AbortSignal }) => Promise<{ code?: string } | null>;
+      }).get({
+        otp: { transport: ['sms'] },
+        signal: ac.signal,
+      });
+      if (cred?.code) {
+        setOtp(cred.code);
+        window.setTimeout(() => formRef.current?.requestSubmit(), 0);
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+    }
+  };
+
+  useEffect(() => {
+    startSmsOtpListener();
+    otpInputRef.current?.focus();
+    return () => stopSmsOtpListener();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [challenge.challengeId]);
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    stopSmsOtpListener();
+    e.preventDefault();
+    if (!validateFormOrFocusFirst(e.currentTarget)) return;
+    await onVerify(otp.trim());
+  };
+
+  const handleResendClick = async () => {
+    stopSmsOtpListener();
+    await onResend();
+  };
+
+  return (
+    <form ref={formRef} className="flex flex-col gap-5" method="POST" onSubmit={handleSubmit} noValidate>
+      <OtpChallengeBanner challenge={challenge} onFillDevOtp={setOtp}>
+        {description}{' '}
+        <strong>{challenge.maskedPhone || 'số điện thoại đã đăng ký'}</strong>.
+      </OtpChallengeBanner>
+
+      <TextFormField
+        ref={otpInputRef}
+        type="text"
+        id="device-otp"
+        name="otp"
+        label="Mã xác thực OTP"
+        hint={`Nhập đủ 6 chữ số (hiệu lực ${Math.floor(challenge.expiresInSeconds / 60)} phút).`}
+        hintId="device-otp-hint"
+        variant="otp"
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        pattern="\d{6}"
+        maxLength={6}
+        enterKeyHint="done"
+        errorId="device-otp-error"
+        errorText="Vui lòng nhập mã OTP gồm đúng 6 chữ số."
+        value={otp}
+        onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+        required
+      />
+
+      <Button type="submit" variant="primary" disabled={loading}>
+        {loading ? 'Đang xác thực...' : 'Verify code'}
+      </Button>
+
+      <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+        <Button variant="secondary" disabled={loading} onClick={handleResendClick}>
+          Gửi lại OTP
+        </Button>
+        <Button variant="secondary" disabled={loading} onClick={onBack}>
+          Quay lại
+        </Button>
+      </div>
+    </form>
+  );
+}

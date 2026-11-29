@@ -1,0 +1,10 @@
+# Build & IDE artifacts
+target/
+out/
+dist/
+node_modules/
+.env.local
+*.log
+
+# Keep .idea project files out of untracked noise if desired, or only workspace state
+.idea/workspace.xml

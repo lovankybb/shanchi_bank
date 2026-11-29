@@ -1,0 +1,158 @@
+import type { ApiErrorPayload, AuthResponse, BoundDevice, OtpChallenge } from '../types/auth';
+
+const API_BASE = '/api/v1';
+
+export class ApiError extends Error {
+  status: number;
+  errorCode: string;
+  fieldErrors?: Record<string, string>;
+
+  constructor(status: number, errorCode: string, message: string, fieldErrors?: Record<string, string>) {
+    super(message);
+    this.status = status;
+    this.errorCode = errorCode;
+    this.fieldErrors = fieldErrors;
+  }
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options.headers || {}),
+    },
+  });
+
+  const text = await response.text();
+  const payload = text ? JSON.parse(text) : null;
+
+  if (!response.ok) {
+    const err = (payload || {}) as ApiErrorPayload;
+    throw new ApiError(
+      response.status,
+      err.errorCode || 'REQUEST_FAILED',
+      err.message || `Yêu cầu thất bại (${response.status})`,
+      err.fieldErrors,
+    );
+  }
+
+  return payload as T;
+}
+
+export function registerAccount(data: {
+  phoneNumber: string;
+  fullName: string;
+  password: string;
+  pinCode: string;
+  deviceId: string;
+  deviceName: string;
+  accountNumber?: string;
+}): Promise<AuthResponse> {
+  return request<AuthResponse>('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export function verifyRegistrationOtp(data: { challengeId: string; otp: string }): Promise<AuthResponse> {
+  return request<AuthResponse>('/auth/register/verify', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export function resendRegistrationOtp(challengeId: string): Promise<OtpChallenge> {
+  return request<OtpChallenge>('/auth/register/resend', {
+    method: 'POST',
+    body: JSON.stringify({ challengeId }),
+  });
+}
+
+export function loginWithPassword(data: {
+  phoneNumber: string;
+  password: string;
+  deviceId: string;
+  deviceName: string;
+}): Promise<AuthResponse> {
+  return request<AuthResponse>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export function verifyLoginOtp(data: { challengeId: string; otp: string }): Promise<AuthResponse> {
+  return request<AuthResponse>('/auth/login/verify', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export function resendLoginOtp(challengeId: string): Promise<OtpChallenge> {
+  return request<OtpChallenge>('/auth/login/resend', {
+    method: 'POST',
+    body: JSON.stringify({ challengeId }),
+  });
+}
+
+export function refreshSession(refreshToken: string, deviceId: string): Promise<AuthResponse> {
+  return request<AuthResponse>('/auth/refresh', {
+    method: 'POST',
+    headers: { 'X-Device-Id': deviceId },
+    body: JSON.stringify({ refreshToken }),
+  });
+}
+
+export function logoutSession(refreshToken: string): Promise<{ message: string }> {
+  return request<{ message: string }>('/auth/logout', {
+    method: 'POST',
+    body: JSON.stringify({ refreshToken }),
+  });
+}
+
+export function requestPasswordReset(phoneNumber: string): Promise<OtpChallenge> {
+  return request<OtpChallenge>('/auth/forgot-password', {
+    method: 'POST',
+    body: JSON.stringify({ phoneNumber }),
+  });
+}
+
+export function confirmPasswordReset(data: {
+  challengeId: string;
+  otp: string;
+  newPassword: string;
+}): Promise<{ message: string }> {
+  return request<{ message: string }>('/auth/reset-password', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export function fetchCurrentUser(accessToken: string, deviceId: string): Promise<AuthResponse> {
+  return request<AuthResponse>('/auth/me', {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'X-Device-Id': deviceId,
+    },
+  });
+}
+
+export function listDevices(accessToken: string, deviceId: string): Promise<BoundDevice[]> {
+  return request<BoundDevice[]>('/devices', {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'X-Device-Id': deviceId,
+    },
+  });
+}
+
+export function revokeTrustedDevice(accessToken: string, targetDeviceId: string): Promise<{ message: string }> {
+  return request<{ message: string }>(`/devices/${encodeURIComponent(targetDeviceId)}`, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+}

@@ -1,0 +1,144 @@
+package com.shanchibank.controller;
+
+import com.shanchibank.config.AppProperties;
+import com.shanchibank.config.SecurityConfig;
+import com.shanchibank.dto.auth.AuthResponse;
+import com.shanchibank.dto.auth.UserSummaryDto;
+import com.shanchibank.exception.ApiException;
+import com.shanchibank.exception.ErrorCode;
+import com.shanchibank.service.auth.AuthService;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.util.List;
+import java.util.UUID;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(AuthController.class)
+@Import(SecurityConfig.class)
+@EnableConfigurationProperties(AppProperties.class)
+class AuthControllerWebMvcTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @MockitoBean
+    private AuthService authService;
+
+    @MockitoBean
+    private JwtDecoder jwtDecoder;
+
+    @Test
+    void registerRejectsWeakPasswordAndBadPin() throws Exception {
+        String body = """
+                {
+                  "phoneNumber": "0912345678",
+                  "fullName": "Nguyen Van A",
+                  "password": "weak",
+                  "pinCode": "12",
+                  "deviceId": "dev-1234"
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.fieldErrors.password").exists())
+                .andExpect(jsonPath("$.fieldErrors.pinCode").exists());
+    }
+
+    @Test
+    void loginRejectsInvalidPhoneViaValidPhoneNumberAnnotation() throws Exception {
+        String body = """
+                {
+                  "phoneNumber": "0123456789",
+                  "password": "StrongPass!1",
+                  "deviceId": "dev-1234"
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.fieldErrors.phoneNumber").exists());
+    }
+
+    @Test
+    void apiExceptionUsesErrorCodeEnumStatusCodeAndMessage() throws Exception {
+        when(authService.login(any())).thenThrow(new ApiException(ErrorCode.INVALID_CREDENTIALS));
+
+        String body = """
+                {
+                  "phoneNumber": "0912345678",
+                  "password": "WrongPassword!1",
+                  "deviceId": "dev-1234"
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.errorCode").value("INVALID_CREDENTIALS"))
+                .andExpect(jsonPath("$.message").value(ErrorCode.INVALID_CREDENTIALS.getDefaultMessage()));
+    }
+
+    @Test
+    void registerVerifyAndLoginVerifyEndpointsArePublicAndValidateOtpFormat() throws Exception {
+        String badOtpBody = """
+                {
+                  "challengeId": "chal-1",
+                  "otp": "12"
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/auth/register/verify")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(badOtpBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.fieldErrors.otp").exists());
+
+        mockMvc.perform(post("/api/v1/auth/login/verify")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(badOtpBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.fieldErrors.otp").exists());
+    }
+
+    @Test
+    void meEndpointRequiresJwtAndReturnsUserWhenAuthenticated() throws Exception {
+        mockMvc.perform(get("/api/v1/auth/me"))
+                .andExpect(status().isUnauthorized());
+
+        when(authService.getMe(any(), any())).thenReturn(new AuthResponse(
+                "AUTHENTICATED", null, "Bearer", null, null, null, null,
+                new UserSummaryDto(UUID.randomUUID(), UUID.randomUUID(), "0912345678", "Nguyen Van A", "ACTIVE", 0, false, List.of("CUSTOMER")),
+                List.of(), List.of(), null
+        ));
+
+        mockMvc.perform(get("/api/v1/auth/me").with(jwt().jwt(j -> j.subject(UUID.randomUUID().toString()))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.phoneNumber").value("0912345678"));
+    }
+}

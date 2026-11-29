@@ -1,0 +1,77 @@
+# Shanchi Mini-Bank
+
+Hệ thống ngân hàng mini **Shanchi Bank** tích hợp **Keycloak (OAuth2 / OIDC / Client Credentials / BFF)**, **PostgreSQL**, **Redis**, **Spring Boot 3 (Java 21)** và **React + Vite (TypeScript)**.
+
+---
+
+## 1. Kiến trúc xác thực & phân quyền Keycloak
+
+- **Realm**: `shanchi_realm` (định danh bằng số điện thoại `username`, tắt đăng nhập email `loginWithEmailAllowed=false`, yêu cầu attribute `pin_code_hash`).
+- **Confidential Client**: `shanchi_be`
+  - **Client Credentials (`grant_type=client_credentials`)**: Backend dùng tài khoản dịch vụ `service-account-shanchi_be` (có quyền `manage-users`, `manage-realm`) để gọi Keycloak Admin REST API tạo user mới, gán role `CUSTOMER`, tra cứu user và đặt lại mật khẩu.
+  - **BFF Token Exchange (`grant_type=password`, `grant_type=refresh_token`, `/logout`)**: Custom Login UI gửi `phoneNumber` + `password` + `deviceId` tới Backend BFF; Backend trao đổi token với Keycloak, kiểm tra bảng `devices` (Device Binding) trong PostgreSQL và quản lý OTP challenge trên Redis.
+  - **OAuth2 Resource Server**: Backend xác thực JWT Bearer token qua JWKS của `shanchi_realm` cho các endpoint bảo vệ (`/api/v1/auth/me`, `/api/v1/devices/**`).
+
+---
+
+## 2. Khởi chạy hạ tầng & Cấu hình Keycloak
+
+```bash
+# 1. Khởi động PostgreSQL, Keycloak (port 8180), Redis (port 6379)
+docker compose up -d
+
+# 2. Đảm bảo client shanchi_be bật Direct Access Grants & Service Accounts
+./scripts/configure-keycloak.sh
+```
+
+Thông số mặc định lấy từ [.env](file:///home/lovanky/Projects/shanchi-bank/.env):
+- **PostgreSQL**: `localhost:5432` — database `shanchi_bank_db` (Flyway tự động chạy migration [V1__init_schema.sql](file:///home/lovanky/Projects/shanchi-bank/backend/src/main/resources/db/migration/V1__init_schema.sql)).
+- **Keycloak**: `http://localhost:8180` (`admin` / `admin`, realm `shanchi_realm`).
+- **Redis**: `localhost:6379` (mật khẩu `redis`).
+
+---
+
+## 3. Chạy Backend (Spring Boot — Port `8081`)
+
+```bash
+cd backend
+mvn test
+mvn spring-boot:run
+```
+
+### Các API chính (`/api/v1`)
+| Method | Endpoint | Mô tả |
+| :--- | :--- | :--- |
+| `POST` | `/api/v1/auth/register` | Kiểm tra hợp lệ & tạo OTP xác thực SĐT lưu Redis (in OTP ra log Backend `[OTP-SMS]`) |
+| `POST` | `/api/v1/auth/register/verify` | Xác thực OTP đăng ký, tạo user Keycloak (qua `client_credentials`) + PostgreSQL (`users`, `accounts`, `devices`) kèm rollback bù trừ |
+| `POST` | `/api/v1/auth/register/resend` | Tạo lại OTP đăng ký (giới hạn 5 lần/giờ) |
+| `POST` | `/api/v1/auth/login` | Xác thực mật khẩu với Keycloak BFF + phát hành OTP xác thực SĐT / Device Binding (log OTP `[OTP-SMS]`) |
+| `POST` | `/api/v1/auth/login/verify` | Xác thực OTP đăng nhập / thiết bị lạ (Redis TTL + tối đa 5 lần thử), gắn kết `is_trusted = true` và cấp token (alias `/api/v1/auth/device/verify`) |
+| `POST` | `/api/v1/auth/login/resend` | Gửi lại OTP đăng nhập (giới hạn 5 lần/giờ, alias `/api/v1/auth/device/resend`) |
+| `POST` | `/api/v1/auth/refresh` | Làm mới `accessToken` & `refreshToken` qua Keycloak |
+| `POST` | `/api/v1/auth/logout` | Thu hồi phiên trên Keycloak |
+| `POST` | `/api/v1/auth/forgot-password` | Tạo OTP đặt lại mật khẩu lưu Redis |
+| `POST` | `/api/v1/auth/reset-password` | Xác thực OTP & đặt lại mật khẩu trên Keycloak (qua `client_credentials`) |
+| `GET` | `/api/v1/auth/me` | Lấy thông tin user, tài khoản thanh toán & danh sách thiết bị (yêu cầu Bearer JWT) |
+| `GET` | `/api/v1/devices` | Danh sách thiết bị của user (yêu cầu Bearer JWT) |
+| `DELETE` | `/api/v1/devices/{deviceId}` | Thu hồi quyền tin cậy của thiết bị (yêu cầu Bearer JWT) |
+
+---
+
+## 4. Chạy Frontend (React + Vite — Port `3000`)
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Mở trình duyệt tại `http://localhost:3000` (Vite tự proxy `/api` sang `http://127.0.0.1:8081`).
+
+---
+
+## 5. Tài liệu tham khảo
+- File biến môi trường: [.env](file:///home/lovanky/Projects/shanchi-bank/.env)
+- File Docker Compose: [docker-compose.yml](file:///home/lovanky/Projects/shanchi-bank/docker-compose.yml)
+- Script khởi tạo Database: [docker/init-db.sql](file:///home/lovanky/Projects/shanchi-bank/docker/init-db.sql)
+- Tài liệu nghiệp vụ eKYC: [docs/ekyc-specification.md](file:///home/lovanky/Projects/shanchi-bank/docs/ekyc-specification.md)

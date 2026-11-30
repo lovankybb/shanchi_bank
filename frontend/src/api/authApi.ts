@@ -88,6 +88,20 @@ export function verifyLoginOtp(data: { challengeId: string; otp: string }): Prom
   });
 }
 
+export function confirmDeviceSwitch(confirmationId: string): Promise<AuthResponse> {
+  return request<AuthResponse>('/auth/login/device-switch/confirm', {
+    method: 'POST',
+    body: JSON.stringify({ confirmationId }),
+  });
+}
+
+export function cancelDeviceSwitch(confirmationId: string): Promise<{ message: string }> {
+  return request<{ message: string }>('/auth/login/device-switch/cancel', {
+    method: 'POST',
+    body: JSON.stringify({ confirmationId }),
+  });
+}
+
 export function resendLoginOtp(challengeId: string): Promise<OtpChallenge> {
   return request<OtpChallenge>('/auth/login/resend', {
     method: 'POST',
@@ -148,11 +162,16 @@ export function listDevices(accessToken: string, deviceId: string): Promise<Boun
   });
 }
 
-export function revokeTrustedDevice(accessToken: string, targetDeviceId: string): Promise<{ message: string }> {
+export function revokeTrustedDevice(
+  accessToken: string,
+  targetDeviceId: string,
+  currentDeviceId?: string,
+): Promise<{ message: string }> {
   return request<{ message: string }>(`/devices/${encodeURIComponent(targetDeviceId)}`, {
     method: 'DELETE',
     headers: {
       Authorization: `Bearer ${accessToken}`,
+      ...(currentDeviceId ? { 'X-Device-Id': currentDeviceId } : {}),
     },
   });
 }

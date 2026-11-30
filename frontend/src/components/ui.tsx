@@ -123,17 +123,6 @@ export function Badge({ tone = 'neutral', children }: BadgeProps) {
   );
 }
 
-/**
- * Monospace pill displaying the current simulated or bound device ID.
- */
-export function DeviceCodePill({ deviceId }: { deviceId: string }) {
-  return (
-    <span className="rounded-[5px] bg-[#f3f3f3] px-[7px] py-[3px] font-mono text-heading">
-      {deviceId}
-    </span>
-  );
-}
-
 interface DashboardCardProps {
   id?: string;
   title: string;

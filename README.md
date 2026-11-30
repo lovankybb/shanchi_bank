@@ -45,10 +45,12 @@ mvn spring-boot:run
 | `POST` | `/api/v1/auth/register` | Kiểm tra hợp lệ & tạo OTP xác thực SĐT lưu Redis (in OTP ra log Backend `[OTP-SMS]`) |
 | `POST` | `/api/v1/auth/register/verify` | Xác thực OTP đăng ký, tạo user Keycloak (qua `client_credentials`) + PostgreSQL (`users`, `accounts`, `devices`) kèm rollback bù trừ |
 | `POST` | `/api/v1/auth/register/resend` | Tạo lại OTP đăng ký (giới hạn 5 lần/giờ) |
-| `POST` | `/api/v1/auth/login` | Xác thực mật khẩu với Keycloak BFF + phát hành OTP xác thực SĐT / Device Binding (log OTP `[OTP-SMS]`) |
-| `POST` | `/api/v1/auth/login/verify` | Xác thực OTP đăng nhập / thiết bị lạ (Redis TTL + tối đa 5 lần thử), gắn kết `is_trusted = true` và cấp token (alias `/api/v1/auth/device/verify`) |
-| `POST` | `/api/v1/auth/login/resend` | Gửi lại OTP đăng nhập (giới hạn 5 lần/giờ, alias `/api/v1/auth/device/resend`) |
-| `POST` | `/api/v1/auth/refresh` | Làm mới `accessToken` & `refreshToken` qua Keycloak |
+| `POST` | `/api/v1/auth/login` | Xác thực mật khẩu với Keycloak BFF: thiết bị cũ tin cậy đăng nhập thẳng không cần OTP; thiết bị mới (khi đã có thiết bị cũ) trả trạng thái xác nhận đổi thiết bị (`DEVICE_SWITCH_CONFIRMATION_REQUIRED`) |
+| `POST` | `/api/v1/auth/login/device-switch/confirm` | Xác nhận đổi sang thiết bị mới và phát hành OTP challenge (`DEVICE_SWITCH`, log OTP `[OTP-SMS]`, alias `/api/v1/auth/device/switch/confirm`) |
+| `POST` | `/api/v1/auth/login/device-switch/cancel` | Hủy yêu cầu đổi thiết bị, giữ nguyên liên kết thiết bị cũ và đóng phiên tạm trên Keycloak (alias `/api/v1/auth/device/switch/cancel`) |
+| `POST` | `/api/v1/auth/login/verify` | Xác thực OTP thiết bị mới (Redis TTL + tối đa 5 lần thử), gắn kết thiết bị mới (`is_trusted = true`), hủy liên kết thiết bị cũ (`is_trusted = false`) và thu hồi session cũ trên Keycloak (alias `/api/v1/auth/device/verify`) |
+| `POST` | `/api/v1/auth/login/resend` | Gửi lại OTP xác thực thiết bị (giới hạn 5 lần/giờ, alias `/api/v1/auth/device/resend`) |
+| `POST` | `/api/v1/auth/refresh` | Làm mới `accessToken` & `refreshToken` qua Keycloak (yêu cầu `X-Device-Id` đang tin cậy) |
 | `POST` | `/api/v1/auth/logout` | Thu hồi phiên trên Keycloak |
 | `POST` | `/api/v1/auth/forgot-password` | Tạo OTP đặt lại mật khẩu lưu Redis |
 | `POST` | `/api/v1/auth/reset-password` | Xác thực OTP & đặt lại mật khẩu trên Keycloak (qua `client_credentials`) |

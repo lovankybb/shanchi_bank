@@ -10,16 +10,16 @@ const OTP_COPY: Record<OtpVerificationMode, { kicker: string; heading: string; d
     description: 'Nhập mã OTP 6 chữ số để xác thực số điện thoại đăng ký tài khoản cho',
     backPath: '/register',
   },
-  login: {
-    kicker: 'Security Check',
-    heading: 'VERIFY LOGIN',
-    description: 'Nhập mã OTP 6 chữ số để xác thực số điện thoại khi đăng nhập cho',
-    backPath: '/login',
-  },
   device: {
     kicker: 'Security Check',
     heading: 'VERIFY DEVICE',
-    description: 'Thiết bị hiện tại chưa được tin cậy. Nhập mã OTP 6 chữ số để gắn kết thiết bị cho',
+    description: 'Tài khoản chưa có thiết bị tin cậy. Nhập mã OTP 6 chữ số để liên kết thiết bị này cho',
+    backPath: '/login',
+  },
+  'device-switch': {
+    kicker: 'Device Switch',
+    heading: 'SWITCH DEVICE',
+    description: 'Nhập mã OTP 6 chữ số để xác nhận liên kết thiết bị mới và hủy liên kết thiết bị cũ cho',
     backPath: '/login',
   },
 };

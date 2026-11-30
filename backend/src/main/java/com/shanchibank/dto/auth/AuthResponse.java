@@ -16,6 +16,7 @@ public record AuthResponse(
         UserSummaryDto user,
         List<AccountDto> accounts,
         List<DeviceDto> devices,
-        ChallengeDto challenge
+        ChallengeDto challenge,
+        DeviceSwitchPromptDto deviceSwitch
 ) {
 }

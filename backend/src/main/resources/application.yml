@@ -49,7 +49,6 @@ app:
     max-verify-attempts: ${OTP_MAX_VERIFY_ATTEMPTS:5}
     hourly-rate-limit: ${OTP_HOURLY_RATE_LIMIT:5}
     expose-dev-code: ${OTP_EXPOSE_DEV_CODE:false}
-    require-on-every-login: ${OTP_REQUIRE_ON_EVERY_LOGIN:true}
     webotp-domain: ${OTP_WEBOTP_DOMAIN:localhost}
   login:
     max-failed-attempts: ${LOGIN_MAX_FAILED_ATTEMPTS:10}

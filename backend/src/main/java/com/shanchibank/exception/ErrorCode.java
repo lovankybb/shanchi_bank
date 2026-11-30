@@ -25,6 +25,7 @@ public enum ErrorCode {
     // Auth & Rate Limiting
     INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "Số điện thoại hoặc mật khẩu không chính xác"),
     INVALID_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại"),
+    DEVICE_NOT_TRUSTED(HttpStatus.UNAUTHORIZED, "Thiết bị hiện tại chưa được liên kết hoặc đã bị hủy liên kết. Vui lòng đăng nhập lại."),
     LOGIN_RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "Bạn đã nhập sai mật khẩu quá nhiều lần. Vui lòng thử lại sau ít phút."),
 
     // OTP & Challenge

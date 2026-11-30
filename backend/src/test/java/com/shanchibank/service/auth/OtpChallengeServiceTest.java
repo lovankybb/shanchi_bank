@@ -19,7 +19,9 @@ import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -128,5 +130,48 @@ class OtpChallengeServiceTest {
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.OTP_MAX_ATTEMPTS);
         assertThat(revoked).isTrue();
+    }
+
+    @Test
+    void deviceSwitchPendingDoesNotGenerateOtpAndIsConsumedAtomically() {
+        UUID userId = UUID.randomUUID();
+        UUID kcId = UUID.randomUUID();
+
+        OtpChallengeService.CreatedDeviceSwitchPending created = service.createDeviceSwitchPending(
+                userId, kcId, "0987654312", "dev-new", "Safari", "ref-temp",
+                "dev-old", "Chrome", "2026-11-30T06:00:00Z"
+        );
+
+        assertThat(logAppender.list).isEmpty();
+        assertThat(store).doesNotContainKey("otp_rate:0987654312");
+
+        OtpChallengeService.DeviceSwitchPending consumed = service.consumeDeviceSwitchPending(created.confirmationId());
+        assertThat(consumed.deviceId()).isEqualTo("dev-new");
+        assertThat(consumed.currentDeviceId()).isEqualTo("dev-old");
+        assertThat(consumed.refreshToken()).isEqualTo("ref-temp");
+
+        assertThatThrownBy(() -> service.consumeDeviceSwitchPending(created.confirmationId()))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CHALLENGE_EXPIRED);
+    }
+
+    @Test
+    void popDeviceSwitchPendingQuietlyAndSessionRevocationTrackingWork() {
+        OtpChallengeService.CreatedDeviceSwitchPending created = service.createDeviceSwitchPending(
+                UUID.randomUUID(), UUID.randomUUID(), "0912345678",
+                "dev-new", "Safari", "ref-temp", "dev-old", "Chrome", null
+        );
+
+        Optional<OtpChallengeService.DeviceSwitchPending> popped =
+                service.popDeviceSwitchPendingQuietly(created.confirmationId());
+        assertThat(popped).isPresent();
+        assertThat(service.popDeviceSwitchPendingQuietly(created.confirmationId())).isEmpty();
+
+        assertThat(service.isSessionRevoked("sid-old-1")).isFalse();
+        service.markSessionsRevoked(List.of("sid-old-1", "sid-old-2"), 300L);
+        assertThat(service.isSessionRevoked("sid-old-1")).isTrue();
+        assertThat(service.isSessionRevoked("sid-old-2")).isTrue();
+        assertThat(service.isSessionRevoked("sid-new")).isFalse();
     }
 }

@@ -8,6 +8,8 @@ import com.shanchibank.domain.enums.AccountStatus;
 import com.shanchibank.domain.enums.AccountType;
 import com.shanchibank.domain.enums.UserStatus;
 import com.shanchibank.dto.auth.*;
+import com.shanchibank.exception.ApiException;
+import com.shanchibank.exception.ErrorCode;
 import com.shanchibank.repository.AccountRepository;
 import com.shanchibank.repository.DeviceRepository;
 import com.shanchibank.repository.EkycProfileRepository;
@@ -71,7 +73,6 @@ class AuthServiceTest {
         };
         props = new AppProperties();
         props.getOtp().setExposeDevCode(false);
-        props.getOtp().setRequireOnEveryLogin(true);
         props.getOtp().setWebotpDomain("localhost");
 
         authService = new AuthService(
@@ -184,39 +185,7 @@ class AuthServiceTest {
     }
 
     @Test
-    void loginOnTrustedDeviceRequiresOtpWhenRequireOnEveryLoginIsEnabled() {
-        UUID kcId = UUID.randomUUID();
-        UUID userId = UUID.randomUUID();
-        UserEntity user = UserEntity.builder()
-                .id(userId).keycloakId(kcId).phoneNumber("0912345678")
-                .fullName("Nguyen Van A").passwordHash("[KEYCLOAK_MANAGED]")
-                .pinCodeHash("hash").status(UserStatus.ACTIVE).build();
-        DeviceEntity trustedDevice = DeviceEntity.builder()
-                .id(UUID.randomUUID()).user(user).deviceId("dev-trusted")
-                .deviceName("Chrome").trusted(true).lastSignedInAt(Instant.now()).build();
-
-        when(userRepository.findByPhoneNumber("0912345678")).thenReturn(Optional.of(user));
-        when(userRepository.findByKeycloakId(kcId)).thenReturn(Optional.of(user));
-        when(keycloakAuthClient.authenticateWithPassword("0912345678", "StrongPass!1"))
-                .thenReturn(new KeycloakTokenResponse("acc-jwt", "ref-jwt", 300L, 1800L, "Bearer", "openid profile", null));
-        when(jwtDecoder.decode("acc-jwt")).thenReturn(mockJwt(kcId, "0912345678", List.of("CUSTOMER")));
-        when(deviceRepository.findByUserIdAndDeviceId(userId, "dev-trusted")).thenReturn(Optional.of(trustedDevice));
-        when(otpChallengeService.createDeviceVerifyChallenge(
-                userId, kcId, "0912345678", "dev-trusted", "Chrome", "ref-jwt", "LOGIN"))
-                .thenReturn(new OtpChallengeService.CreatedChallenge("login-chal-1", "445566", 300L));
-
-        AuthResponse res = authService.login(new LoginRequest("0912345678", "StrongPass!1", "dev-trusted", "Chrome"));
-
-        assertThat(res.status()).isEqualTo("LOGIN_OTP_REQUIRED");
-        assertThat(res.accessToken()).isNull();
-        assertThat(res.challenge()).isNotNull();
-        assertThat(res.challenge().challengeId()).isEqualTo("login-chal-1");
-        verify(otpChallengeService).clearLoginFailures("0912345678");
-    }
-
-    @Test
-    void loginOnTrustedDeviceReturnsTokensImmediatelyWhenOtpNotRequiredOnEveryLogin() {
-        props.getOtp().setRequireOnEveryLogin(false);
+    void loginOnTrustedDeviceReturnsTokensDirectlyWithoutOtp() {
         UUID kcId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
         UserEntity user = UserEntity.builder()
@@ -242,10 +211,85 @@ class AuthServiceTest {
         assertThat(res.status()).isEqualTo("AUTHENTICATED");
         assertThat(res.accessToken()).isEqualTo("acc-jwt");
         assertThat(res.challenge()).isNull();
+        assertThat(res.deviceSwitch()).isNull();
+        verify(otpChallengeService).clearLoginFailures("0912345678");
+        verify(otpChallengeService, never()).createDeviceVerifyChallenge(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
-    void loginOnNewDeviceHoldsTokensAndRequiresDeviceBindingOtpVerification() {
+    void loginOnNewDeviceWhenTrustedDeviceExistsPromptsSwitchWithoutSendingOtp() {
+        UUID kcId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UserEntity user = UserEntity.builder()
+                .id(userId).keycloakId(kcId).phoneNumber("0912345678")
+                .fullName("Nguyen Van A").passwordHash("[KEYCLOAK_MANAGED]")
+                .pinCodeHash("hash").status(UserStatus.ACTIVE).build();
+        Instant oldSignedInAt = Instant.parse("2026-11-30T05:00:00Z");
+        DeviceEntity oldTrustedDevice = DeviceEntity.builder()
+                .id(UUID.randomUUID()).user(user).deviceId("dev-old")
+                .deviceName("Chrome").trusted(true).lastSignedInAt(oldSignedInAt).build();
+
+        when(userRepository.findByPhoneNumber("0912345678")).thenReturn(Optional.of(user));
+        when(userRepository.findByKeycloakId(kcId)).thenReturn(Optional.of(user));
+        when(keycloakAuthClient.authenticateWithPassword("0912345678", "StrongPass!1"))
+                .thenReturn(new KeycloakTokenResponse("acc-jwt", "ref-temp", 300L, 1800L, "Bearer", "openid profile", null));
+        when(jwtDecoder.decode("acc-jwt")).thenReturn(mockJwt(kcId, "0912345678", List.of("CUSTOMER")));
+        when(deviceRepository.findByUserIdAndDeviceId(userId, "dev-new")).thenReturn(Optional.empty());
+        when(deviceRepository.findAllByUserIdAndTrustedTrueOrderByLastSignedInAtDesc(userId))
+                .thenReturn(List.of(oldTrustedDevice));
+        when(otpChallengeService.createDeviceSwitchPending(
+                userId, kcId, "0912345678", "dev-new", "Safari", "ref-temp",
+                "dev-old", "Chrome", oldSignedInAt.toString()))
+                .thenReturn(new OtpChallengeService.CreatedDeviceSwitchPending("confirm-1", 300L));
+
+        AuthResponse res = authService.login(new LoginRequest("0912345678", "StrongPass!1", "dev-new", "Safari"));
+
+        assertThat(res.status()).isEqualTo("DEVICE_SWITCH_CONFIRMATION_REQUIRED");
+        assertThat(res.accessToken()).isNull();
+        assertThat(res.challenge()).isNull();
+        assertThat(res.deviceSwitch()).isNotNull();
+        assertThat(res.deviceSwitch().confirmationId()).isEqualTo("confirm-1");
+        assertThat(res.deviceSwitch().currentDevice().deviceName()).isEqualTo("Chrome");
+        assertThat(res.deviceSwitch().newDevice().deviceName()).isEqualTo("Safari");
+        verify(otpChallengeService, never()).createDeviceVerifyChallenge(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void loginOnRevokedOldDeviceWhenAnotherTrustedDeviceExistsPromptsSwitch() {
+        UUID kcId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UserEntity user = UserEntity.builder()
+                .id(userId).keycloakId(kcId).phoneNumber("0912345678")
+                .fullName("Nguyen Van A").passwordHash("[KEYCLOAK_MANAGED]")
+                .pinCodeHash("hash").status(UserStatus.ACTIVE).build();
+        DeviceEntity revokedDevice = DeviceEntity.builder()
+                .id(UUID.randomUUID()).user(user).deviceId("dev-revoked")
+                .deviceName("Old Chrome").trusted(false).lastSignedInAt(Instant.now()).build();
+        DeviceEntity currentTrusted = DeviceEntity.builder()
+                .id(UUID.randomUUID()).user(user).deviceId("dev-active")
+                .deviceName("Safari").trusted(true).lastSignedInAt(Instant.now()).build();
+
+        when(userRepository.findByPhoneNumber("0912345678")).thenReturn(Optional.of(user));
+        when(userRepository.findByKeycloakId(kcId)).thenReturn(Optional.of(user));
+        when(keycloakAuthClient.authenticateWithPassword("0912345678", "StrongPass!1"))
+                .thenReturn(new KeycloakTokenResponse("acc-jwt", "ref-temp", 300L, 1800L, "Bearer", "openid", null));
+        when(jwtDecoder.decode("acc-jwt")).thenReturn(mockJwt(kcId, "0912345678", List.of("CUSTOMER")));
+        when(deviceRepository.findByUserIdAndDeviceId(userId, "dev-revoked")).thenReturn(Optional.of(revokedDevice));
+        when(deviceRepository.findAllByUserIdAndTrustedTrueOrderByLastSignedInAtDesc(userId))
+                .thenReturn(List.of(currentTrusted));
+        when(otpChallengeService.createDeviceSwitchPending(
+                eq(userId), eq(kcId), eq("0912345678"), eq("dev-revoked"), eq("Old Chrome"),
+                eq("ref-temp"), eq("dev-active"), eq("Safari"), any()))
+                .thenReturn(new OtpChallengeService.CreatedDeviceSwitchPending("confirm-2", 300L));
+
+        AuthResponse res = authService.login(new LoginRequest("0912345678", "StrongPass!1", "dev-revoked", "Old Chrome"));
+
+        assertThat(res.status()).isEqualTo("DEVICE_SWITCH_CONFIRMATION_REQUIRED");
+        assertThat(res.deviceSwitch().currentDevice().deviceName()).isEqualTo("Safari");
+    }
+
+    @Test
+    void loginOnNewDeviceWhenNoTrustedDeviceExistsRequiresOtpDirectly() {
         UUID kcId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
 
@@ -264,6 +308,7 @@ class AuthServiceTest {
         });
         when(accountRepository.existsByAccountNumber("0987654312")).thenReturn(false);
         when(deviceRepository.findByUserIdAndDeviceId(userId, "new-phone")).thenReturn(Optional.empty());
+        when(deviceRepository.findAllByUserIdAndTrustedTrueOrderByLastSignedInAtDesc(userId)).thenReturn(List.of());
         when(otpChallengeService.createDeviceVerifyChallenge(
                 userId, kcId, "0987654312", "new-phone", "iPhone", "ref-jwt", "DEVICE_BINDING"))
                 .thenReturn(new OtpChallengeService.CreatedChallenge("chal-123", "654321", 300L));
@@ -279,13 +324,59 @@ class AuthServiceTest {
     }
 
     @Test
-    void verifyDeviceTrustsDeviceAndExchangesRefreshToken() {
+    void confirmDeviceSwitchConsumesPendingAndIssuesOtpAndCancelLogsOutTempSession() {
+        UUID userId = UUID.randomUUID();
+        UUID kcId = UUID.randomUUID();
+        OtpChallengeService.DeviceSwitchPending pending = new OtpChallengeService.DeviceSwitchPending(
+                userId, kcId, "0912345678", "dev-new", "Safari", "ref-temp",
+                "dev-old", "Chrome", "2026-11-30T05:00:00Z"
+        );
+
+        when(otpChallengeService.consumeDeviceSwitchPending("confirm-1")).thenReturn(pending);
+        when(otpChallengeService.createDeviceVerifyChallenge(
+                userId, kcId, "0912345678", "dev-new", "Safari", "ref-temp", "DEVICE_SWITCH"))
+                .thenReturn(new OtpChallengeService.CreatedChallenge("chal-switch-1", "998877", 300L));
+
+        AuthResponse confirmRes = authService.confirmDeviceSwitch(new DeviceSwitchConfirmationRequest("confirm-1"));
+        assertThat(confirmRes.status()).isEqualTo("DEVICE_VERIFICATION_REQUIRED");
+        assertThat(confirmRes.challenge().challengeId()).isEqualTo("chal-switch-1");
+
+        when(otpChallengeService.popDeviceSwitchPendingQuietly("confirm-cancel")).thenReturn(Optional.of(pending));
+        authService.cancelDeviceSwitch(new DeviceSwitchConfirmationRequest("confirm-cancel"));
+        verify(keycloakAuthClient).logoutQuietly("ref-temp");
+    }
+
+    @Test
+    void confirmDeviceSwitchLogsOutTempSessionWhenOtpRateLimitExceeded() {
+        UUID userId = UUID.randomUUID();
+        UUID kcId = UUID.randomUUID();
+        OtpChallengeService.DeviceSwitchPending pending = new OtpChallengeService.DeviceSwitchPending(
+                userId, kcId, "0912345678", "dev-new", "Safari", "ref-temp",
+                "dev-old", "Chrome", null
+        );
+
+        when(otpChallengeService.consumeDeviceSwitchPending("confirm-rate")).thenReturn(pending);
+        when(otpChallengeService.createDeviceVerifyChallenge(any(), any(), any(), any(), any(), any(), any()))
+                .thenThrow(new ApiException(ErrorCode.OTP_RATE_LIMIT_EXCEEDED));
+
+        assertThatThrownBy(() -> authService.confirmDeviceSwitch(new DeviceSwitchConfirmationRequest("confirm-rate")))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.OTP_RATE_LIMIT_EXCEEDED);
+        verify(keycloakAuthClient).logoutQuietly("ref-temp");
+    }
+
+    @Test
+    void verifyDeviceTrustsNewDeviceUnlinksOldDevicesAndRevokesOldSessions() {
         UUID kcId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
         UserEntity user = UserEntity.builder()
                 .id(userId).keycloakId(kcId).phoneNumber("0987654312")
                 .fullName("Khách hàng").passwordHash("[KEYCLOAK_MANAGED]")
                 .pinCodeHash("hash").status(UserStatus.ACTIVE).build();
+        DeviceEntity oldTrusted = DeviceEntity.builder()
+                .id(UUID.randomUUID()).user(user).deviceId("old-phone")
+                .deviceName("Chrome").trusted(true).lastSignedInAt(Instant.now()).build();
 
         OtpChallengeService.DeviceVerifyChallenge chal = new OtpChallengeService.DeviceVerifyChallenge(
                 userId, kcId, "0987654312", "new-phone", "iPhone", "otp-hash", "ref-old", 0
@@ -294,9 +385,12 @@ class AuthServiceTest {
         when(otpChallengeService.verifyDeviceChallenge(eq("chal-123"), eq("654321"), any())).thenReturn(chal);
         when(keycloakAuthClient.refreshToken("ref-old"))
                 .thenReturn(new KeycloakTokenResponse("acc-new", "ref-new", 300L, 1800L, "Bearer", "openid", null));
-        when(jwtDecoder.decode("acc-new")).thenReturn(mockJwt(kcId, "0987654312", List.of("CUSTOMER")));
+        when(jwtDecoder.decode("acc-new")).thenReturn(mockJwt(kcId, "0987654312", List.of("CUSTOMER"), "sid-new"));
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(deviceRepository.findAllByUserIdAndTrustedTrueOrderByLastSignedInAtDesc(userId))
+                .thenReturn(List.of(oldTrusted));
         when(deviceRepository.findByUserIdAndDeviceId(userId, "new-phone")).thenReturn(Optional.empty());
+        when(keycloakAdminClient.revokeOtherUserSessionsQuietly(kcId, "sid-new")).thenReturn(List.of("sid-old"));
         when(ekycProfileRepository.findByUserId(userId)).thenReturn(Optional.empty());
         when(accountRepository.findAllByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of());
         when(deviceRepository.findAllByUserIdOrderByLastSignedInAtDesc(userId)).thenReturn(List.of());
@@ -305,15 +399,117 @@ class AuthServiceTest {
 
         assertThat(res.status()).isEqualTo("AUTHENTICATED");
         assertThat(res.accessToken()).isEqualTo("acc-new");
+        assertThat(oldTrusted.isTrusted()).isFalse();
+        verify(deviceRepository).saveAll(argThat(list -> {
+            List<DeviceEntity> items = (List<DeviceEntity>) list;
+            return items.size() == 1 && !items.getFirst().isTrusted() && "old-phone".equals(items.getFirst().getDeviceId());
+        }));
+        verify(deviceRepository).flush();
         verify(deviceRepository).save(argThat(d -> d.isTrusted() && "new-phone".equals(d.getDeviceId())));
+        verify(keycloakAdminClient).revokeOtherUserSessionsQuietly(kcId, "sid-new");
+        verify(otpChallengeService).markSessionsRevoked(List.of("sid-old"), 900L);
+    }
+
+    @Test
+    void refreshAndGetMeRejectUntrustedDeviceAndRevokedSession() {
+        UUID kcId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UserEntity user = UserEntity.builder()
+                .id(userId).keycloakId(kcId).phoneNumber("0912345678")
+                .fullName("Nguyen Van A").passwordHash("[KEYCLOAK_MANAGED]")
+                .pinCodeHash("hash").status(UserStatus.ACTIVE).build();
+        DeviceEntity untrustedOld = DeviceEntity.builder()
+                .id(UUID.randomUUID()).user(user).deviceId("dev-old")
+                .deviceName("Chrome").trusted(false).lastSignedInAt(Instant.now()).build();
+
+        assertThatThrownBy(() -> authService.refresh(new RefreshTokenRequest("ref-old"), null))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.DEVICE_NOT_TRUSTED);
+        verify(keycloakAuthClient).logoutQuietly("ref-old");
+
+        when(keycloakAuthClient.refreshToken("ref-unlinked"))
+                .thenReturn(new KeycloakTokenResponse("acc-1", "ref-1", 300L, 1800L, "Bearer", "openid", null));
+        when(jwtDecoder.decode("acc-1")).thenReturn(mockJwt(kcId, "0912345678", List.of("CUSTOMER"), "sid-active"));
+        when(userRepository.findByKeycloakId(kcId)).thenReturn(Optional.of(user));
+        when(deviceRepository.findByUserIdAndDeviceId(userId, "dev-old")).thenReturn(Optional.of(untrustedOld));
+
+        assertThatThrownBy(() -> authService.refresh(new RefreshTokenRequest("ref-unlinked"), "dev-old"))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.DEVICE_NOT_TRUSTED);
+        verify(keycloakAuthClient).logoutQuietly("ref-1");
+
+        Jwt revokedJwt = mockJwt(kcId, "0912345678", List.of("CUSTOMER"), "sid-revoked");
+        when(otpChallengeService.isSessionRevoked("sid-revoked")).thenReturn(true);
+        assertThatThrownBy(() -> authService.getMe(revokedJwt, "dev-new"))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.DEVICE_NOT_TRUSTED);
+
+        Jwt validJwt = mockJwt(kcId, "0912345678", List.of("CUSTOMER"), "sid-other");
+        assertThatThrownBy(() -> authService.getMe(validJwt, "dev-old"))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.DEVICE_NOT_TRUSTED);
+    }
+
+    @Test
+    void unnamedDevicesFallbackToUnknownNameAndRevokeSupportsRecordUuid() {
+        UUID kcId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UUID oldRecordId = UUID.randomUUID();
+        UserEntity user = UserEntity.builder()
+                .id(userId).keycloakId(kcId).phoneNumber("0912345678")
+                .fullName("Nguyen Van A").passwordHash("[KEYCLOAK_MANAGED]")
+                .pinCodeHash("hash").status(UserStatus.ACTIVE).build();
+        DeviceEntity unnamedTrusted = DeviceEntity.builder()
+                .id(oldRecordId).user(user).deviceId("dev-old")
+                .deviceName(null).trusted(true).lastSignedInAt(Instant.now()).build();
+
+        when(userRepository.findByPhoneNumber("0912345678")).thenReturn(Optional.of(user));
+        when(userRepository.findByKeycloakId(kcId)).thenReturn(Optional.of(user));
+        when(keycloakAuthClient.authenticateWithPassword("0912345678", "StrongPass!1"))
+                .thenReturn(new KeycloakTokenResponse("acc-jwt", "ref-temp", 300L, 1800L, "Bearer", "openid", null));
+        when(jwtDecoder.decode("acc-jwt")).thenReturn(mockJwt(kcId, "0912345678", List.of("CUSTOMER")));
+        when(deviceRepository.findByUserIdAndDeviceId(userId, "dev-new")).thenReturn(Optional.empty());
+        when(deviceRepository.findAllByUserIdAndTrustedTrueOrderByLastSignedInAtDesc(userId))
+                .thenReturn(List.of(unnamedTrusted));
+        when(otpChallengeService.createDeviceSwitchPending(
+                eq(userId), eq(kcId), eq("0912345678"), eq("dev-new"), isNull(),
+                eq("ref-temp"), eq("dev-old"), isNull(), any()))
+                .thenReturn(new OtpChallengeService.CreatedDeviceSwitchPending("confirm-unnamed", 300L));
+
+        AuthResponse switchRes = authService.login(new LoginRequest("0912345678", "StrongPass!1", "dev-new", "   "));
+        assertThat(switchRes.deviceSwitch().currentDevice().deviceName()).isEqualTo("Không xác định");
+        assertThat(switchRes.deviceSwitch().newDevice().deviceName()).isEqualTo("Không xác định");
+
+        Jwt jwt = mockJwt(kcId, "0912345678", List.of("CUSTOMER"), "sid-active");
+        when(deviceRepository.findByUserIdAndDeviceId(userId, "dev-old")).thenReturn(Optional.of(unnamedTrusted));
+        when(deviceRepository.findAllByUserIdOrderByLastSignedInAtDesc(userId)).thenReturn(List.of(unnamedTrusted));
+
+        List<DeviceDto> listed = authService.listDevices(jwt, "dev-old");
+        assertThat(listed).hasSize(1);
+        assertThat(listed.getFirst().id()).isEqualTo(oldRecordId);
+        assertThat(listed.getFirst().deviceName()).isEqualTo("Không xác định");
+
+        when(deviceRepository.findByIdAndUserId(oldRecordId, userId)).thenReturn(Optional.of(unnamedTrusted));
+        authService.revokeDevice(jwt, "dev-old", oldRecordId.toString());
+        assertThat(unnamedTrusted.isTrusted()).isFalse();
+        verify(deviceRepository).save(unnamedTrusted);
     }
 
     private Jwt mockJwt(UUID subject, String username, List<String> roles) {
+        return mockJwt(subject, username, roles, "sid-" + subject);
+    }
+
+    private Jwt mockJwt(UUID subject, String username, List<String> roles, String sid) {
         return Jwt.withTokenValue("mock-token")
                 .header("alg", "RS256")
                 .subject(subject.toString())
                 .claim("preferred_username", username)
                 .claim("realm_access", Map.of("roles", roles))
+                .claim("sid", sid)
                 .issuedAt(Instant.now())
                 .expiresAt(Instant.now().plusSeconds(300))
                 .build();

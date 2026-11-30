@@ -3,6 +3,8 @@ package com.shanchibank.controller;
 import com.shanchibank.config.AppProperties;
 import com.shanchibank.config.SecurityConfig;
 import com.shanchibank.dto.auth.AuthResponse;
+import com.shanchibank.dto.auth.DeviceDto;
+import com.shanchibank.dto.auth.DeviceSwitchPromptDto;
 import com.shanchibank.dto.auth.UserSummaryDto;
 import com.shanchibank.exception.ApiException;
 import com.shanchibank.exception.ErrorCode;
@@ -131,14 +133,78 @@ class AuthControllerWebMvcTest {
         mockMvc.perform(get("/api/v1/auth/me"))
                 .andExpect(status().isUnauthorized());
 
+        UUID deviceRecordId = UUID.randomUUID();
         when(authService.getMe(any(), any())).thenReturn(new AuthResponse(
                 "AUTHENTICATED", null, "Bearer", null, null, null, null,
                 new UserSummaryDto(UUID.randomUUID(), UUID.randomUUID(), "0912345678", "Nguyen Van A", "ACTIVE", 0, false, List.of("CUSTOMER")),
-                List.of(), List.of(), null
+                List.of(),
+                List.of(new DeviceDto(deviceRecordId, "Không xác định", true, true, null, null)),
+                null, null
         ));
 
         mockMvc.perform(get("/api/v1/auth/me").with(jwt().jwt(j -> j.subject(UUID.randomUUID().toString()))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.user.phoneNumber").value("0912345678"));
+                .andExpect(jsonPath("$.user.phoneNumber").value("0912345678"))
+                .andExpect(jsonPath("$.devices[0].id").value(deviceRecordId.toString()))
+                .andExpect(jsonPath("$.devices[0].deviceName").value("Không xác định"))
+                .andExpect(jsonPath("$.devices[0].deviceId").doesNotExist());
+    }
+
+    @Test
+    void loginReturnsAcceptedWhenDeviceSwitchConfirmationIsRequired() throws Exception {
+        DeviceSwitchPromptDto prompt = new DeviceSwitchPromptDto(
+                "confirm-1",
+                300L,
+                new DeviceSwitchPromptDto.DeviceInfo("Chrome", null),
+                new DeviceSwitchPromptDto.DeviceInfo("Safari", null)
+        );
+        when(authService.login(any())).thenReturn(new AuthResponse(
+                "DEVICE_SWITCH_CONFIRMATION_REQUIRED",
+                "Confirm switch?",
+                null, null, null, null, null, null, null, null, null,
+                prompt
+        ));
+
+        String body = """
+                {
+                  "phoneNumber": "0912345678",
+                  "password": "StrongPass!1",
+                  "deviceId": "new-dev",
+                  "deviceName": "Safari"
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("DEVICE_SWITCH_CONFIRMATION_REQUIRED"))
+                .andExpect(jsonPath("$.deviceSwitch.confirmationId").value("confirm-1"))
+                .andExpect(jsonPath("$.deviceSwitch.currentDevice.deviceName").value("Chrome"))
+                .andExpect(jsonPath("$.deviceSwitch.newDevice.deviceName").value("Safari"))
+                .andExpect(jsonPath("$.deviceSwitch.currentDevice.deviceId").doesNotExist())
+                .andExpect(jsonPath("$.deviceSwitch.newDevice.deviceId").doesNotExist());
+    }
+
+    @Test
+    void deviceSwitchConfirmAndCancelArePublicAndValidateConfirmationId() throws Exception {
+        String emptyBody = """
+                {
+                  "confirmationId": ""
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/auth/login/device-switch/confirm")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(emptyBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.fieldErrors.confirmationId").exists());
+
+        mockMvc.perform(post("/api/v1/auth/login/device-switch/cancel")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"confirmationId\":\"confirm-1\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").exists());
     }
 }

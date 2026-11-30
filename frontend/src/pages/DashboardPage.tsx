@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BrandEmblem } from '../components/BrandMark';
-import { AuthAlerts, Badge, Button, DashboardCard, DeviceCodePill } from '../components/ui';
+import { AuthAlerts, Badge, Button, DashboardCard } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import type { BoundDevice } from '../types/auth';
 
@@ -32,7 +32,7 @@ export function DashboardPage() {
   const navigate = useNavigate();
   const {
     session,
-    deviceId,
+    deviceName,
     loading,
     errorBanner,
     successBanner,
@@ -52,6 +52,9 @@ export function DashboardPage() {
   const accounts = session.accounts || [];
   const primaryAccount = accounts[0];
   const devices: BoundDevice[] = session.devices || [];
+  const trustedDeviceCount = devices.filter((dev) => dev.trusted).length;
+  const currentBoundDevice = devices.find((dev) => dev.currentDevice);
+  const currentDeviceDisplayName = currentBoundDevice?.deviceName || deviceName || 'Không xác định';
 
   const kycStats = [
     { label: 'Cấp độ định danh', value: `Level ${user?.kycLevel ?? 0}` },
@@ -212,8 +215,8 @@ export function DashboardPage() {
                 </div>
                 <div className="flex flex-col gap-1 not-last:border-b not-last:border-[#f0f0f0] not-last:pb-2.5">
                   <dt className="text-xs text-muted">Thiết bị hiện tại</dt>
-                  <dd className="text-[0.84rem] text-heading">
-                    <DeviceCodePill deviceId={deviceId} />
+                  <dd className="text-[0.84rem] font-medium text-heading">
+                    {currentDeviceDisplayName}
                   </dd>
                 </div>
               </dl>
@@ -229,7 +232,7 @@ export function DashboardPage() {
             </DashboardCard>
 
             <DashboardCard
-              title={`Thiết bị tin cậy (${devices.length})`}
+              title={`Thiết bị tin cậy (${trustedDeviceCount})`}
               headerRight={<span className="text-[0.82rem] text-muted">Device Binding</span>}
             >
               {devices.length === 0 ? (
@@ -243,16 +246,17 @@ export function DashboardPage() {
                     >
                       <div>
                         <div className="mb-[3px] flex flex-wrap items-center gap-1.5">
-                          <strong>{dev.deviceName || 'Web Client'}</strong>
+                          <strong>{dev.deviceName || 'Không xác định'}</strong>
+                          {dev.trusted && <Badge tone="success">Đang liên kết</Badge>}
                           {dev.currentDevice && <Badge tone="success">Hiện tại</Badge>}
-                          {!dev.trusted && <Badge>Đã thu hồi</Badge>}
+                          {!dev.trusted && <Badge>Đã hủy liên kết</Badge>}
                         </div>
                         <div className="text-[0.76rem] text-secondary">
-                          <code>{dev.deviceId}</code> • Đăng nhập: {formatDateTime(dev.lastSignedInAt)}
+                          Đăng nhập: {formatDateTime(dev.lastSignedInAt)}
                         </div>
                       </div>
                       {dev.trusted && !dev.currentDevice && (
-                        <Button variant="pill" disabled={loading} onClick={() => revokeDevice(dev.deviceId)}>
+                        <Button variant="pill" disabled={loading} onClick={() => revokeDevice(dev.id)}>
                           Thu hồi
                         </Button>
                       )}

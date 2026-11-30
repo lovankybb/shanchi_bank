@@ -30,5 +30,5 @@ export function getReadableDeviceName(): string {
   if (ua.includes('Chrome/')) return 'Chrome Web Browser';
   if (ua.includes('Firefox/')) return 'Firefox Web Browser';
   if (ua.includes('Safari/')) return 'Safari Web Browser';
-  return 'Web Client';
+  return 'Không xác định';
 }

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { DashboardPage } from './pages/DashboardPage';
+import { ConfirmDeviceSwitchPage } from './pages/ConfirmDeviceSwitchPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
@@ -48,6 +49,14 @@ function AppRoutes() {
         element={
           <GuestOnlyRoute>
             <VerifyOtpPage />
+          </GuestOnlyRoute>
+        }
+      />
+      <Route
+        path="/confirm-device-switch"
+        element={
+          <GuestOnlyRoute>
+            <ConfirmDeviceSwitchPage />
           </GuestOnlyRoute>
         }
       />

@@ -9,7 +9,11 @@ import java.util.UUID;
 
 public interface DeviceRepository extends JpaRepository<DeviceEntity, UUID> {
 
+    Optional<DeviceEntity> findByIdAndUserId(UUID id, UUID userId);
+
     Optional<DeviceEntity> findByUserIdAndDeviceId(UUID userId, String deviceId);
+
+    List<DeviceEntity> findAllByUserIdAndTrustedTrueOrderByLastSignedInAtDesc(UUID userId);
 
     List<DeviceEntity> findAllByUserIdOrderByLastSignedInAtDesc(UUID userId);
 }

@@ -38,6 +38,7 @@ import java.util.*;
 public class AuthService {
 
     private static final String KEYCLOAK_MANAGED_PLACEHOLDER = "[KEYCLOAK_MANAGED]";
+    private static final String UNKNOWN_DEVICE_NAME = "Không xác định";
 
     private final UserRepository userRepository;
     private final EkycProfileRepository ekycProfileRepository;
@@ -207,9 +208,7 @@ public class AuthService {
         }
 
         Optional<DeviceEntity> existingDevice = deviceRepository.findByUserIdAndDeviceId(user.getId(), deviceId);
-        boolean isTrustedDevice = existingDevice.isPresent() && existingDevice.get().isTrusted();
-
-        if (!appProperties.getOtp().isRequireOnEveryLogin() && isTrustedDevice) {
+        if (existingDevice.isPresent() && existingDevice.get().isTrusted()) {
             transactionTemplate.executeWithoutResult(status -> {
                 DeviceEntity device = existingDevice.get();
                 device.setLastSignedInAt(Instant.now());
@@ -228,7 +227,27 @@ public class AuthService {
             );
         }
 
-        String purpose = isTrustedDevice ? "LOGIN" : "DEVICE_BINDING";
+        List<DeviceEntity> activeTrustedDevices = deviceRepository
+                .findAllByUserIdAndTrustedTrueOrderByLastSignedInAtDesc(user.getId());
+        if (!activeTrustedDevices.isEmpty()) {
+            DeviceEntity currentTrusted = activeTrustedDevices.getFirst();
+            String lastSignedInIso = currentTrusted.getLastSignedInAt() != null
+                    ? currentTrusted.getLastSignedInAt().toString()
+                    : null;
+            OtpChallengeService.CreatedDeviceSwitchPending pending = otpChallengeService.createDeviceSwitchPending(
+                    user.getId(),
+                    keycloakId,
+                    phone,
+                    deviceId,
+                    deviceName,
+                    tokens.refreshToken(),
+                    currentTrusted.getDeviceId(),
+                    currentTrusted.getDeviceName(),
+                    lastSignedInIso
+            );
+            return deviceSwitchPromptResponse(pending, currentTrusted, deviceName);
+        }
+
         OtpChallengeService.CreatedChallenge challenge = otpChallengeService.createDeviceVerifyChallenge(
                 user.getId(),
                 keycloakId,
@@ -236,15 +255,51 @@ public class AuthService {
                 deviceId,
                 deviceName,
                 tokens.refreshToken(),
-                purpose
+                "DEVICE_BINDING"
         );
 
-        String responseStatus = isTrustedDevice ? "LOGIN_OTP_REQUIRED" : "DEVICE_VERIFICATION_REQUIRED";
-        String message = isTrustedDevice
-                ? "Vui lòng nhập mã OTP 6 chữ số để xác thực số điện thoại khi đăng nhập."
-                : "Phát hiện đăng nhập trên thiết bị mới. Vui lòng nhập mã OTP để xác thực thiết bị.";
+        return challengeResponse(
+                "DEVICE_VERIFICATION_REQUIRED",
+                "Tài khoản chưa có thiết bị tin cậy. Vui lòng nhập mã OTP 6 chữ số để liên kết thiết bị này.",
+                challenge,
+                phone
+        );
+    }
 
-        return challengeResponse(responseStatus, message, challenge, phone);
+    public AuthResponse confirmDeviceSwitch(DeviceSwitchConfirmationRequest req) {
+        OtpChallengeService.DeviceSwitchPending pending =
+                otpChallengeService.consumeDeviceSwitchPending(req.confirmationId().trim());
+
+        OtpChallengeService.CreatedChallenge challenge;
+        try {
+            challenge = otpChallengeService.createDeviceVerifyChallenge(
+                    pending.userId(),
+                    pending.keycloakId(),
+                    pending.phoneNumber(),
+                    pending.deviceId(),
+                    pending.deviceName(),
+                    pending.refreshToken(),
+                    "DEVICE_SWITCH"
+            );
+        } catch (RuntimeException ex) {
+            keycloakAuthClient.logoutQuietly(pending.refreshToken());
+            throw ex;
+        }
+
+        return challengeResponse(
+                "DEVICE_VERIFICATION_REQUIRED",
+                "Vui lòng nhập mã OTP 6 chữ số để xác nhận đổi sang thiết bị mới và hủy liên kết thiết bị cũ.",
+                challenge,
+                pending.phoneNumber()
+        );
+    }
+
+    public void cancelDeviceSwitch(DeviceSwitchConfirmationRequest req) {
+        otpChallengeService.popDeviceSwitchPendingQuietly(req.confirmationId().trim())
+                .ifPresent(pending -> keycloakAuthClient.logoutQuietly(pending.refreshToken()));
+    }
+
+    private record VerifyDeviceTxResult(UserEntity user, boolean switchedFromOldDevice) {
     }
 
     public AuthResponse verifyDevice(VerifyDeviceRequest req) {
@@ -257,30 +312,59 @@ public class AuthService {
         KeycloakTokenResponse tokens = keycloakAuthClient.refreshToken(challenge.refreshToken());
         Jwt jwt = jwtDecoder.decode(tokens.accessToken());
         List<String> roles = extractRoles(jwt);
+        String newSid = extractSessionId(jwt);
 
-        UserEntity user = transactionTemplate.execute(status -> {
-            UserEntity found = userRepository.findById(challenge.userId())
-                    .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND, "Không tìm thấy người dùng"));
+        VerifyDeviceTxResult txResult;
+        try {
+            txResult = transactionTemplate.execute(status -> {
+                UserEntity found = userRepository.findById(challenge.userId())
+                        .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND, "Không tìm thấy người dùng"));
+                if (found.getStatus() == UserStatus.BLOCKED) {
+                    throw new ApiException(ErrorCode.ACCOUNT_BLOCKED);
+                }
 
-            DeviceEntity device = deviceRepository.findByUserIdAndDeviceId(found.getId(), challenge.deviceId())
-                    .orElseGet(() -> DeviceEntity.builder()
-                            .user(found)
-                            .deviceId(challenge.deviceId())
-                            .build());
-            device.setTrusted(true);
-            if (challenge.deviceName() != null) {
-                device.setDeviceName(challenge.deviceName());
-            }
-            device.setLastSignedInAt(Instant.now());
-            deviceRepository.save(device);
-            return found;
-        });
+                List<DeviceEntity> activeTrusted = deviceRepository
+                        .findAllByUserIdAndTrustedTrueOrderByLastSignedInAtDesc(found.getId());
+                List<DeviceEntity> toUnlink = activeTrusted.stream()
+                        .filter(d -> !d.getDeviceId().equals(challenge.deviceId()))
+                        .toList();
+                if (!toUnlink.isEmpty()) {
+                    toUnlink.forEach(d -> d.setTrusted(false));
+                    deviceRepository.saveAll(toUnlink);
+                    deviceRepository.flush();
+                }
+
+                DeviceEntity device = deviceRepository.findByUserIdAndDeviceId(found.getId(), challenge.deviceId())
+                        .orElseGet(() -> DeviceEntity.builder()
+                                .user(found)
+                                .deviceId(challenge.deviceId())
+                                .build());
+                device.setTrusted(true);
+                if (challenge.deviceName() != null) {
+                    device.setDeviceName(challenge.deviceName());
+                }
+                device.setLastSignedInAt(Instant.now());
+                deviceRepository.save(device);
+                return new VerifyDeviceTxResult(found, !toUnlink.isEmpty());
+            });
+        } catch (RuntimeException ex) {
+            keycloakAuthClient.logoutQuietly(tokens.refreshToken());
+            throw ex;
+        }
+
+        List<String> revokedSids = keycloakAdminClient.revokeOtherUserSessionsQuietly(challenge.keycloakId(), newSid);
+        long revokeTtl = tokens.expiresIn() != null ? Math.max(tokens.expiresIn(), 900L) : 900L;
+        otpChallengeService.markSessionsRevoked(revokedSids, revokeTtl);
+
+        String message = txResult.switchedFromOldDevice()
+                ? "Đã liên kết thiết bị mới, hủy liên kết thiết bị cũ và đăng nhập thành công"
+                : "Xác thực thiết bị tin cậy và đăng nhập thành công";
 
         return authenticatedResponse(
                 "AUTHENTICATED",
-                "Xác thực thiết bị tin cậy và đăng nhập thành công",
+                message,
                 tokens,
-                user,
+                txResult.user(),
                 roles,
                 challenge.deviceId()
         );
@@ -298,12 +382,33 @@ public class AuthService {
     }
 
     public AuthResponse refresh(RefreshTokenRequest req, String currentDeviceId) {
-        KeycloakTokenResponse tokens = keycloakAuthClient.refreshToken(req.refreshToken().trim());
+        String refreshToken = req.refreshToken().trim();
+        if (currentDeviceId == null || currentDeviceId.isBlank()) {
+            keycloakAuthClient.logoutQuietly(refreshToken);
+            throw new ApiException(ErrorCode.DEVICE_NOT_TRUSTED);
+        }
+        String normalizedDeviceId = currentDeviceId.trim();
+
+        KeycloakTokenResponse tokens = keycloakAuthClient.refreshToken(refreshToken);
         Jwt jwt = jwtDecoder.decode(tokens.accessToken());
+        if (otpChallengeService.isSessionRevoked(extractSessionId(jwt))) {
+            keycloakAuthClient.logoutQuietly(tokens.refreshToken());
+            throw new ApiException(ErrorCode.DEVICE_NOT_TRUSTED);
+        }
+
         UUID keycloakId = UUID.fromString(jwt.getSubject());
         String phone = jwt.getClaimAsString("preferred_username");
         List<String> roles = extractRoles(jwt);
         UserEntity user = findOrProvisionLocalUser(keycloakId, phone);
+        if (user.getStatus() == UserStatus.BLOCKED) {
+            keycloakAuthClient.logoutQuietly(tokens.refreshToken());
+            throw new ApiException(ErrorCode.ACCOUNT_BLOCKED);
+        }
+
+        if (!isDeviceTrusted(user.getId(), normalizedDeviceId)) {
+            keycloakAuthClient.logoutQuietly(tokens.refreshToken());
+            throw new ApiException(ErrorCode.DEVICE_NOT_TRUSTED);
+        }
 
         return authenticatedResponse(
                 "REFRESHED",
@@ -311,7 +416,7 @@ public class AuthService {
                 tokens,
                 user,
                 roles,
-                currentDeviceId
+                normalizedDeviceId
         );
     }
 
@@ -345,6 +450,7 @@ public class AuthService {
 
     public AuthResponse getMe(Jwt jwt, String currentDeviceId) {
         UserEntity user = resolveUserFromJwt(jwt);
+        assertSessionAndDeviceActive(jwt, user, currentDeviceId);
         List<String> roles = extractRoles(jwt);
         return new AuthResponse(
                 "AUTHENTICATED",
@@ -357,23 +463,75 @@ public class AuthService {
                 buildUserSummary(user, roles),
                 loadAccounts(user.getId()),
                 loadDevices(user.getId(), currentDeviceId),
+                null,
                 null
         );
     }
 
     public List<DeviceDto> listDevices(Jwt jwt, String currentDeviceId) {
         UserEntity user = resolveUserFromJwt(jwt);
+        assertSessionAndDeviceActive(jwt, user, currentDeviceId);
         return loadDevices(user.getId(), currentDeviceId);
     }
 
-    public void revokeDevice(Jwt jwt, String targetDeviceId) {
+    public void revokeDevice(Jwt jwt, String currentDeviceId, String targetDeviceRef) {
         UserEntity user = resolveUserFromJwt(jwt);
+        assertSessionAndDeviceActive(jwt, user, currentDeviceId);
+        if (targetDeviceRef == null || targetDeviceRef.isBlank()) {
+            throw new ApiException(ErrorCode.DEVICE_NOT_FOUND);
+        }
+        String normalizedTarget = targetDeviceRef.trim();
         transactionTemplate.executeWithoutResult(status -> {
-            DeviceEntity device = deviceRepository.findByUserIdAndDeviceId(user.getId(), targetDeviceId)
+            DeviceEntity device = findUserDeviceByIdOrDeviceId(user.getId(), normalizedTarget)
                     .orElseThrow(() -> new ApiException(ErrorCode.DEVICE_NOT_FOUND));
             device.setTrusted(false);
             deviceRepository.save(device);
         });
+    }
+
+    private Optional<DeviceEntity> findUserDeviceByIdOrDeviceId(UUID userId, String targetRef) {
+        try {
+            UUID recordId = UUID.fromString(targetRef);
+            Optional<DeviceEntity> byId = deviceRepository.findByIdAndUserId(recordId, userId);
+            if (byId.isPresent()) {
+                return byId;
+            }
+        } catch (IllegalArgumentException ignored) {
+            // Fall back to deviceId lookup for non-UUID API callers
+        }
+        return deviceRepository.findByUserIdAndDeviceId(userId, targetRef);
+    }
+
+    private void assertSessionAndDeviceActive(Jwt jwt, UserEntity user, String currentDeviceId) {
+        String sid = extractSessionId(jwt);
+        if (otpChallengeService.isSessionRevoked(sid)) {
+            throw new ApiException(
+                    ErrorCode.DEVICE_NOT_TRUSTED,
+                    "Phiên đăng nhập trên thiết bị này đã bị hủy do tài khoản đã chuyển sang thiết bị khác."
+            );
+        }
+        if (currentDeviceId != null && !currentDeviceId.isBlank()
+                && !isDeviceTrusted(user.getId(), currentDeviceId.trim())) {
+            throw new ApiException(ErrorCode.DEVICE_NOT_TRUSTED);
+        }
+    }
+
+    private boolean isDeviceTrusted(UUID userId, String deviceId) {
+        return deviceRepository.findByUserIdAndDeviceId(userId, deviceId)
+                .map(DeviceEntity::isTrusted)
+                .orElse(false);
+    }
+
+    private String extractSessionId(Jwt jwt) {
+        if (jwt == null) {
+            return null;
+        }
+        String sid = jwt.getClaimAsString("sid");
+        if (sid != null && !sid.isBlank()) {
+            return sid;
+        }
+        String sessionState = jwt.getClaimAsString("session_state");
+        return (sessionState != null && !sessionState.isBlank()) ? sessionState : null;
     }
 
     private UserEntity resolveUserFromJwt(Jwt jwt) {
@@ -460,6 +618,7 @@ public class AuthService {
                 buildUserSummary(user, roles),
                 loadAccounts(user.getId()),
                 loadDevices(user.getId(), currentDeviceId),
+                null,
                 null
         );
     }
@@ -500,8 +659,7 @@ public class AuthService {
         return deviceRepository.findAllByUserIdOrderByLastSignedInAtDesc(userId).stream()
                 .map(dev -> new DeviceDto(
                         dev.getId(),
-                        dev.getDeviceId(),
-                        dev.getDeviceName(),
+                        resolveDisplayDeviceName(dev.getDeviceName()),
                         dev.isTrusted(),
                         currentDeviceId != null && currentDeviceId.equals(dev.getDeviceId()),
                         dev.getLastSignedInAt(),
@@ -527,7 +685,40 @@ public class AuthService {
                 null,
                 null,
                 null,
-                toChallengeDto(challenge, phone)
+                toChallengeDto(challenge, phone),
+                null
+        );
+    }
+
+    private AuthResponse deviceSwitchPromptResponse(
+            OtpChallengeService.CreatedDeviceSwitchPending pending,
+            DeviceEntity currentTrusted,
+            String newDeviceName
+    ) {
+        return new AuthResponse(
+                "DEVICE_SWITCH_CONFIRMATION_REQUIRED",
+                "Tài khoản đang được liên kết với một thiết bị khác. Bạn có muốn chuyển sang thiết bị mới và hủy liên kết thiết bị cũ không?",
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                new DeviceSwitchPromptDto(
+                        pending.confirmationId(),
+                        pending.expiresInSeconds(),
+                        new DeviceSwitchPromptDto.DeviceInfo(
+                                resolveDisplayDeviceName(currentTrusted.getDeviceName()),
+                                currentTrusted.getLastSignedInAt()
+                        ),
+                        new DeviceSwitchPromptDto.DeviceInfo(
+                                resolveDisplayDeviceName(newDeviceName),
+                                null
+                        )
+                )
         );
     }
 
@@ -562,9 +753,16 @@ public class AuthService {
 
     private String normalizeDeviceName(String deviceName) {
         if (deviceName == null || deviceName.isBlank()) {
-            return "Web Browser";
+            return null;
         }
         String trimmed = deviceName.trim();
         return trimmed.length() > 100 ? trimmed.substring(0, 100) : trimmed;
+    }
+
+    private String resolveDisplayDeviceName(String deviceName) {
+        if (deviceName == null || deviceName.isBlank()) {
+            return UNKNOWN_DEVICE_NAME;
+        }
+        return deviceName.trim();
     }
 }

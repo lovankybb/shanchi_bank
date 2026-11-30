@@ -5,7 +5,6 @@ import java.util.UUID;
 
 public record DeviceDto(
         UUID id,
-        String deviceId,
         String deviceName,
         boolean trusted,
         boolean currentDevice,

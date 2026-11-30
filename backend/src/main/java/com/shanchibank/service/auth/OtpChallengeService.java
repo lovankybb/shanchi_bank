@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 
 import java.security.SecureRandom;
 import java.time.Duration;
+import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -25,10 +26,12 @@ import java.util.function.Function;
 public class OtpChallengeService {
 
     private static final String REGISTER_VERIFY_PREFIX = "register_verify:";
+    private static final String DEVICE_SWITCH_CONFIRM_PREFIX = "device_switch_confirm:";
     private static final String DEVICE_VERIFY_PREFIX = "device_verify:";
     private static final String PWD_RESET_PREFIX = "pwd_reset:";
     private static final String OTP_RATE_PREFIX = "otp_rate:";
     private static final String LOGIN_FAIL_PREFIX = "login_fail:";
+    private static final String REVOKED_SESSION_PREFIX = "revoked_sid:";
 
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
@@ -110,6 +113,25 @@ public class OtpChallengeService {
     ) {
     }
 
+    public record DeviceSwitchPending(
+            UUID userId,
+            UUID keycloakId,
+            String phoneNumber,
+            String deviceId,
+            String deviceName,
+            String refreshToken,
+            String currentDeviceId,
+            String currentDeviceName,
+            String currentDeviceLastSignedInIso
+    ) {
+    }
+
+    public record CreatedDeviceSwitchPending(
+            String confirmationId,
+            long expiresInSeconds
+    ) {
+    }
+
     public void assertLoginNotLocked(String phoneNumber) {
         String key = LOGIN_FAIL_PREFIX + phoneNumber;
         String value = redisTemplate.opsForValue().get(key);
@@ -182,6 +204,77 @@ public class OtpChallengeService {
                 "Mã OTP đăng ký đã hết hạn hoặc không tồn tại. Vui lòng đăng ký lại.",
                 "Bạn đã nhập sai OTP quá số lần cho phép. Vui lòng đăng ký lại."
         );
+    }
+
+    public CreatedDeviceSwitchPending createDeviceSwitchPending(
+            UUID userId,
+            UUID keycloakId,
+            String phoneNumber,
+            String deviceId,
+            String deviceName,
+            String refreshToken,
+            String currentDeviceId,
+            String currentDeviceName,
+            String currentDeviceLastSignedInIso
+    ) {
+        String confirmationId = UUID.randomUUID().toString();
+        long ttl = appProperties.getOtp().getTtlSeconds();
+        DeviceSwitchPending payload = new DeviceSwitchPending(
+                userId,
+                keycloakId,
+                phoneNumber,
+                deviceId,
+                deviceName,
+                refreshToken,
+                currentDeviceId,
+                currentDeviceName,
+                currentDeviceLastSignedInIso
+        );
+        saveJson(DEVICE_SWITCH_CONFIRM_PREFIX + confirmationId, payload, ttl);
+        return new CreatedDeviceSwitchPending(confirmationId, ttl);
+    }
+
+    public DeviceSwitchPending consumeDeviceSwitchPending(String confirmationId) {
+        return popDeviceSwitchPending(confirmationId)
+                .orElseThrow(() -> new ApiException(
+                        ErrorCode.CHALLENGE_EXPIRED,
+                        "Phiên xác nhận đổi thiết bị đã hết hạn hoặc không tồn tại. Vui lòng đăng nhập lại."
+                ));
+    }
+
+    public Optional<DeviceSwitchPending> popDeviceSwitchPendingQuietly(String confirmationId) {
+        return popDeviceSwitchPending(confirmationId);
+    }
+
+    public void markSessionsRevoked(Collection<String> sessionIds, long ttlSeconds) {
+        if (sessionIds == null || sessionIds.isEmpty()) {
+            return;
+        }
+        long effectiveTtl = Math.max(ttlSeconds, 60L);
+        for (String sessionId : sessionIds) {
+            if (sessionId != null && !sessionId.isBlank()) {
+                redisTemplate.opsForValue().set(REVOKED_SESSION_PREFIX + sessionId, "1", Duration.ofSeconds(effectiveTtl));
+            }
+        }
+    }
+
+    public boolean isSessionRevoked(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return false;
+        }
+        return redisTemplate.opsForValue().get(REVOKED_SESSION_PREFIX + sessionId) != null;
+    }
+
+    private Optional<DeviceSwitchPending> popDeviceSwitchPending(String confirmationId) {
+        String key = DEVICE_SWITCH_CONFIRM_PREFIX + confirmationId;
+        Optional<DeviceSwitchPending> existing = readJson(key, DeviceSwitchPending.class);
+        if (existing.isEmpty()) {
+            return Optional.empty();
+        }
+        if (!Boolean.TRUE.equals(redisTemplate.delete(key))) {
+            return Optional.empty();
+        }
+        return existing;
     }
 
     public CreatedChallenge createDeviceVerifyChallenge(

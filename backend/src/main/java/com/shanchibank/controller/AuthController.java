@@ -41,11 +41,22 @@ public class AuthController {
     @PostMapping("/login")
     public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request) {
         AuthResponse response = authService.login(request);
-        if ("LOGIN_OTP_REQUIRED".equals(response.status())
-                || "DEVICE_VERIFICATION_REQUIRED".equals(response.status())) {
+        if ("DEVICE_VERIFICATION_REQUIRED".equals(response.status())
+                || "DEVICE_SWITCH_CONFIRMATION_REQUIRED".equals(response.status())) {
             return ResponseEntity.status(HttpStatus.ACCEPTED).body(response);
         }
         return ResponseEntity.ok(response);
+    }
+
+    @PostMapping({"/login/device-switch/confirm", "/device/switch/confirm"})
+    public ResponseEntity<AuthResponse> confirmDeviceSwitch(@Valid @RequestBody DeviceSwitchConfirmationRequest request) {
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(authService.confirmDeviceSwitch(request));
+    }
+
+    @PostMapping({"/login/device-switch/cancel", "/device/switch/cancel"})
+    public ResponseEntity<Map<String, String>> cancelDeviceSwitch(@Valid @RequestBody DeviceSwitchConfirmationRequest request) {
+        authService.cancelDeviceSwitch(request);
+        return ResponseEntity.ok(Map.of("message", "Đã hủy chuyển đổi thiết bị"));
     }
 
     @PostMapping({"/login/verify", "/device/verify"})

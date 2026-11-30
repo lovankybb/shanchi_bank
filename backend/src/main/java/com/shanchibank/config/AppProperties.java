@@ -44,6 +44,10 @@ public class AppProperties {
             return serverUrl + "/admin/realms/" + realm + "/roles";
         }
 
+        public String adminSessionsEndpoint() {
+            return serverUrl + "/admin/realms/" + realm + "/sessions";
+        }
+
         public String jwkSetEndpoint() {
             return serverUrl + "/realms/" + realm + "/protocol/openid-connect/certs";
         }
@@ -55,7 +59,6 @@ public class AppProperties {
         private int maxVerifyAttempts = 5;
         private int hourlyRateLimit = 5;
         private boolean exposeDevCode = false;
-        private boolean requireOnEveryLogin = true;
         private String webotpDomain = "localhost";
     }
 

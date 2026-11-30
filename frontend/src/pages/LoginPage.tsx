@@ -33,7 +33,9 @@ export function LoginPage() {
     try {
       const status = await login(phoneNumber, password);
       setPassword('');
-      if (status === 'LOGIN_OTP_REQUIRED' || status === 'DEVICE_VERIFICATION_REQUIRED') {
+      if (status === 'DEVICE_SWITCH_CONFIRMATION_REQUIRED') {
+        navigate('/confirm-device-switch');
+      } else if (status === 'DEVICE_VERIFICATION_REQUIRED') {
         navigate('/verify-otp');
       } else {
         navigate('/dashboard');

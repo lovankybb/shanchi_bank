@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import {
   ApiError,
+  cancelDeviceSwitch,
+  confirmDeviceSwitch,
   confirmPasswordReset,
   fetchCurrentUser,
   loginWithPassword,
@@ -14,7 +16,7 @@ import {
   verifyLoginOtp,
   verifyRegistrationOtp,
 } from '../api/authApi';
-import type { AuthResponse, OtpChallenge } from '../types/auth';
+import type { AuthResponse, DeviceSwitchPrompt, OtpChallenge } from '../types/auth';
 import { getOrCreateDeviceId, getReadableDeviceName, rotateSimulatedDeviceId } from '../utils/device';
 
 const TOKEN_STORAGE_KEY = 'shanchi_tokens';
@@ -24,7 +26,7 @@ interface StoredTokens {
   refreshToken: string;
 }
 
-export type OtpVerificationMode = 'register' | 'login' | 'device';
+export type OtpVerificationMode = 'register' | 'device' | 'device-switch';
 
 export interface PendingOtpChallenge {
   mode: OtpVerificationMode;
@@ -32,13 +34,14 @@ export interface PendingOtpChallenge {
 }
 
 interface AuthContextValue {
-  deviceId: string;
+  deviceName: string;
   loading: boolean;
   initializing: boolean;
   errorBanner: string | null;
   successBanner: string | null;
   session: AuthResponse | null;
   isAuthenticated: boolean;
+  pendingDeviceSwitch: DeviceSwitchPrompt | null;
   pendingOtp: PendingOtpChallenge | null;
   resetChallenge: OtpChallenge | null;
   resetPhone: string;
@@ -48,6 +51,8 @@ interface AuthContextValue {
   setSuccessBanner: (msg: string | null) => void;
   rotateDevice: () => void;
   login: (phoneNumber: string, password: string) => Promise<AuthResponse['status']>;
+  confirmPendingDeviceSwitch: () => Promise<void>;
+  cancelPendingDeviceSwitch: () => Promise<void>;
   register: (payload: {
     phoneNumber: string;
     fullName: string;
@@ -70,6 +75,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [deviceId, setDeviceId] = useState<string>(() => getOrCreateDeviceId());
+  const deviceName = getReadableDeviceName() || 'Không xác định';
   const [loading, setLoading] = useState(false);
   const [initializing, setInitializing] = useState(true);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -77,6 +83,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const [session, setSession] = useState<AuthResponse | null>(null);
   const [tokens, setTokens] = useState<StoredTokens | null>(null);
+  const [pendingDeviceSwitch, setPendingDeviceSwitch] = useState<DeviceSwitchPrompt | null>(null);
   const [pendingOtp, setPendingOtp] = useState<PendingOtpChallenge | null>(null);
   const [resetChallenge, setResetChallenge] = useState<OtpChallenge | null>(null);
   const [resetPhone, setResetPhone] = useState('');
@@ -85,6 +92,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const clearAlerts = useCallback(() => {
     setErrorBanner(null);
     setSuccessBanner(null);
+  }, []);
+
+  const clearLocalSession = useCallback(() => {
+    sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    setTokens(null);
+    setSession(null);
   }, []);
 
   const persistAuthenticatedSession = useCallback((res: AuthResponse) => {
@@ -96,19 +109,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(res);
   }, []);
 
-  const handleError = useCallback((err: unknown): never => {
-    if (err instanceof ApiError) {
-      if (err.fieldErrors && Object.keys(err.fieldErrors).length > 0) {
-        const firstMsg = Object.values(err.fieldErrors)[0];
-        setErrorBanner(firstMsg || err.message);
-      } else {
-        setErrorBanner(err.message);
+  const handleError = useCallback(
+    (err: unknown): never => {
+      if (err instanceof ApiError) {
+        if (
+          err.status === 401 &&
+          (err.errorCode === 'DEVICE_NOT_TRUSTED' || err.errorCode === 'INVALID_REFRESH_TOKEN')
+        ) {
+          clearLocalSession();
+        }
+        if (err.fieldErrors && Object.keys(err.fieldErrors).length > 0) {
+          const firstMsg = Object.values(err.fieldErrors)[0];
+          setErrorBanner(firstMsg || err.message);
+        } else {
+          setErrorBanner(err.message);
+        }
+        throw err;
       }
+      setErrorBanner('Không thể kết nối tới Backend API. Kiểm tra server tại cổng 8081.');
       throw err;
-    }
-    setErrorBanner('Không thể kết nối tới Backend API. Kiểm tra server tại cổng 8081.');
-    throw err;
-  }, []);
+    },
+    [clearLocalSession],
+  );
 
   useEffect(() => {
     const raw = sessionStorage.getItem(TOKEN_STORAGE_KEY);
@@ -138,12 +160,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setTokens(stored);
         setSession(me);
       })
-      .catch(async () => {
+      .catch(async (meErr) => {
         try {
           const refreshed = await refreshSession(stored.refreshToken, deviceId);
           persistAuthenticatedSession(refreshed);
-        } catch {
+        } catch (refreshErr) {
           sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+          if (refreshErr instanceof ApiError && refreshErr.errorCode === 'DEVICE_NOT_TRUSTED') {
+            setErrorBanner(refreshErr.message);
+          } else if (meErr instanceof ApiError && meErr.errorCode === 'DEVICE_NOT_TRUSTED') {
+            setErrorBanner(meErr.message);
+          }
         }
       })
       .finally(() => setInitializing(false));
@@ -154,12 +181,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const nextId = rotateSimulatedDeviceId();
     setDeviceId(nextId);
     setErrorBanner(null);
-    setSuccessBanner(`Đã giả lập thiết bị mới: ${nextId}. Lần đăng nhập tới sẽ yêu cầu OTP Device Binding.`);
-  }, []);
+    setSuccessBanner(
+      `Đã giả lập thiết bị mới (${deviceName}). Lần đăng nhập tới hệ thống sẽ hỏi xác nhận đổi thiết bị và yêu cầu OTP.`,
+    );
+  }, [deviceName]);
 
   const login = useCallback(
     async (phoneNumber: string, password: string) => {
       clearAlerts();
+      setPendingOtp(null);
+      setPendingDeviceSwitch(null);
       setLoading(true);
       try {
         const res = await loginWithPassword({
@@ -169,12 +200,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           deviceName: getReadableDeviceName(),
         });
 
-        if (
-          (res.status === 'LOGIN_OTP_REQUIRED' || res.status === 'DEVICE_VERIFICATION_REQUIRED') &&
-          res.challenge
-        ) {
+        if (res.status === 'DEVICE_SWITCH_CONFIRMATION_REQUIRED' && res.deviceSwitch) {
+          setPendingDeviceSwitch(res.deviceSwitch);
+          return res.status;
+        }
+
+        if (res.status === 'DEVICE_VERIFICATION_REQUIRED' && res.challenge) {
           setPendingOtp({
-            mode: res.status === 'LOGIN_OTP_REQUIRED' ? 'login' : 'device',
+            mode: 'device',
             challenge: res.challenge,
           });
           return res.status;
@@ -190,6 +223,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     [clearAlerts, deviceId, handleError, persistAuthenticatedSession],
   );
+
+  const confirmPendingDeviceSwitch = useCallback(async () => {
+    if (!pendingDeviceSwitch) return;
+    clearAlerts();
+    setLoading(true);
+    try {
+      const res = await confirmDeviceSwitch(pendingDeviceSwitch.confirmationId);
+      setPendingDeviceSwitch(null);
+      if (res.challenge) {
+        setPendingOtp({
+          mode: 'device-switch',
+          challenge: res.challenge,
+        });
+      }
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        (err.errorCode === 'CHALLENGE_EXPIRED' || err.errorCode === 'OTP_RATE_LIMIT_EXCEEDED')
+      ) {
+        setPendingDeviceSwitch(null);
+      }
+      handleError(err);
+    } finally {
+      setLoading(false);
+    }
+  }, [clearAlerts, handleError, pendingDeviceSwitch]);
+
+  const cancelPendingDeviceSwitch = useCallback(async () => {
+    if (!pendingDeviceSwitch) return;
+    clearAlerts();
+    setLoading(true);
+    const confirmationId = pendingDeviceSwitch.confirmationId;
+    try {
+      await cancelDeviceSwitch(confirmationId);
+    } catch {
+      // Ignore errors when cancelling an already-expired switch confirmation
+    } finally {
+      setPendingDeviceSwitch(null);
+      setLoading(false);
+      setSuccessBanner('Đã hủy đổi thiết bị. Thiết bị cũ vẫn được giữ nguyên liên kết.');
+    }
+  }, [clearAlerts, pendingDeviceSwitch]);
 
   const register = useCallback(
     async (payload: {
@@ -252,10 +327,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         persistAuthenticatedSession(res);
         if (completedMode === 'register') {
           setSuccessBanner('Xác thực số điện thoại và tạo tài khoản Shanchi Bank thành công!');
-        } else if (completedMode === 'device') {
-          setSuccessBanner('Xác thực thiết bị thành công và đã gắn kết làm thiết bị tin cậy.');
+        } else if (completedMode === 'device-switch') {
+          setSuccessBanner('Đã liên kết thiết bị mới và hủy liên kết thiết bị cũ thành công.');
         } else {
-          setSuccessBanner('Xác thực số điện thoại và đăng nhập thành công.');
+          setSuccessBanner('Xác thực thiết bị thành công và đã gắn kết làm thiết bị tin cậy.');
         }
       } catch (err) {
         handleError(err);
@@ -360,15 +435,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [clearAlerts, deviceId, handleError, tokens]);
 
   const revokeDevice = useCallback(
-    async (targetDeviceId: string) => {
+    async (targetId: string) => {
       if (!tokens?.accessToken) return;
       clearAlerts();
       setLoading(true);
       try {
-        await revokeTrustedDevice(tokens.accessToken, targetDeviceId);
+        await revokeTrustedDevice(tokens.accessToken, targetId, deviceId);
         const me = await fetchCurrentUser(tokens.accessToken, deviceId);
         setSession((prev) => (prev ? { ...prev, ...me } : me));
-        setSuccessBanner(`Đã thu hồi quyền tin cậy của thiết bị ${targetDeviceId}.`);
+        setSuccessBanner('Đã thu hồi quyền tin cậy của thiết bị.');
       } catch (err) {
         handleError(err);
       } finally {
@@ -397,13 +472,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return (
     <AuthContext.Provider
       value={{
-        deviceId,
+        deviceName,
         loading,
         initializing,
         errorBanner,
         successBanner,
         session,
         isAuthenticated: Boolean(session && tokens?.accessToken),
+        pendingDeviceSwitch,
         pendingOtp,
         resetChallenge,
         resetPhone,
@@ -413,6 +489,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSuccessBanner,
         rotateDevice,
         login,
+        confirmPendingDeviceSwitch,
+        cancelPendingDeviceSwitch,
         register,
         verifyPendingOtp,
         resendPendingOtp,

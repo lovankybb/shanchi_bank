@@ -14,6 +14,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -136,6 +137,47 @@ public class KeycloakAdminClient {
                     .toBodilessEntity();
             return null;
         });
+    }
+
+    public List<String> revokeOtherUserSessionsQuietly(UUID keycloakUserId, String keepSessionId) {
+        if (keycloakUserId == null || keepSessionId == null || keepSessionId.isBlank()) {
+            return List.of();
+        }
+        List<String> revokedSessionIds = new ArrayList<>();
+        try {
+            List<KeycloakUserSessionRepresentation> sessions = withServiceToken(token ->
+                    keycloakRestClient.get()
+                            .uri(appProperties.getKeycloak().adminUsersEndpoint() + "/{id}/sessions", keycloakUserId)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                            .retrieve()
+                            .body(new ParameterizedTypeReference<>() {})
+            );
+            if (sessions == null || sessions.isEmpty()) {
+                return List.of();
+            }
+            for (KeycloakUserSessionRepresentation session : sessions) {
+                String sid = session.id();
+                if (sid == null || sid.isBlank() || sid.equals(keepSessionId)) {
+                    continue;
+                }
+                revokedSessionIds.add(sid);
+                try {
+                    withServiceToken(token -> {
+                        keycloakRestClient.delete()
+                                .uri(appProperties.getKeycloak().adminSessionsEndpoint() + "/{sessionId}", sid)
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                                .retrieve()
+                                .toBodilessEntity();
+                        return null;
+                    });
+                } catch (Exception ex) {
+                    log.warn("Failed to revoke Keycloak session {} for user {}", sid, keycloakUserId, ex);
+                }
+            }
+        } catch (Exception ex) {
+            log.warn("Failed to list/revoke other Keycloak sessions for user {}", keycloakUserId, ex);
+        }
+        return revokedSessionIds;
     }
 
     public void deleteUserQuietly(UUID keycloakUserId) {

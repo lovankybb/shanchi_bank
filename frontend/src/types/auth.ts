@@ -20,7 +20,6 @@ export interface BankAccount {
 
 export interface BoundDevice {
   id: string;
-  deviceId: string;
   deviceName: string | null;
   trusted: boolean;
   currentDevice: boolean;
@@ -36,11 +35,23 @@ export interface OtpChallenge {
   devOtp?: string | null;
 }
 
+export interface DeviceSwitchDeviceInfo {
+  deviceName: string | null;
+  lastSignedInAt: string | null;
+}
+
+export interface DeviceSwitchPrompt {
+  confirmationId: string;
+  expiresInSeconds: number;
+  currentDevice: DeviceSwitchDeviceInfo;
+  newDevice: DeviceSwitchDeviceInfo;
+}
+
 export interface AuthResponse {
   status:
     | 'REGISTER_OTP_REQUIRED'
     | 'REGISTERED'
-    | 'LOGIN_OTP_REQUIRED'
+    | 'DEVICE_SWITCH_CONFIRMATION_REQUIRED'
     | 'DEVICE_VERIFICATION_REQUIRED'
     | 'AUTHENTICATED'
     | 'REFRESHED';
@@ -54,6 +65,7 @@ export interface AuthResponse {
   accounts?: BankAccount[];
   devices?: BoundDevice[];
   challenge?: OtpChallenge;
+  deviceSwitch?: DeviceSwitchPrompt;
 }
 
 export interface ApiErrorPayload {

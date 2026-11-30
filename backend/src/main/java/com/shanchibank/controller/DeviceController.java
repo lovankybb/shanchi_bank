@@ -29,9 +29,10 @@ public class DeviceController {
     @DeleteMapping("/{deviceId}")
     public ResponseEntity<Map<String, String>> revokeDevice(
             @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String deviceId
+            @RequestHeader(value = "X-Device-Id", required = false) String currentDeviceId,
+            @PathVariable("deviceId") String targetDeviceRef
     ) {
-        authService.revokeDevice(jwt, deviceId);
+        authService.revokeDevice(jwt, currentDeviceId, targetDeviceRef);
         return ResponseEntity.ok(Map.of("message", "Đã thu hồi thiết bị tin cậy"));
     }
 }

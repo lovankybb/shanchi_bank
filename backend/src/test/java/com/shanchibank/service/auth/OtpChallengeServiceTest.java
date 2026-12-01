@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shanchibank.config.AppProperties;
 import com.shanchibank.exception.ApiException;
 import com.shanchibank.exception.ErrorCode;
+import com.shanchibank.i18n.MessageResolver;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -246,5 +248,72 @@ class OtpChallengeServiceTest {
 
         service.clearPinFailures(userId);
         service.assertPinNotLocked(userId);
+    }
+
+    @Test
+    void resendPasswordResetLoginRateLimitAndLocalizedRemainingAttemptsWork() {
+        OtpChallengeService.CreatedChallenge reg = service.createRegisterChallenge(
+                "0912345678", "Nguyen Van A", "StrongPass!1", "pin-hash",
+                "dev-1", "Chrome", "0912345678", null
+        );
+        OtpChallengeService.CreatedChallenge regResent = service.resendRegisterChallenge(reg.challengeId());
+        assertThat(regResent.challengeId()).isEqualTo(reg.challengeId());
+        assertThat(service.verifyRegisterChallenge(reg.challengeId(), regResent.rawOtp()).fullName())
+                .isEqualTo("Nguyen Van A");
+
+        assertThatThrownBy(() -> service.resendRegisterChallenge("missing-reg"))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException apiEx = (ApiException) ex;
+                    assertThat(apiEx.getErrorCode()).isEqualTo(ErrorCode.CHALLENGE_EXPIRED);
+                    assertThat(apiEx.getMessageKey()).isEqualTo("error.challenge.register_resend_expired");
+                });
+
+        UUID kcId = UUID.randomUUID();
+        OtpChallengeService.CreatedChallenge fp = service.createPasswordResetChallenge(kcId, "0987654312");
+        String wrongOtp = "000000".equals(fp.rawOtp()) ? "111111" : "000000";
+
+        assertThatThrownBy(() -> service.verifyPasswordResetChallenge(fp.challengeId(), wrongOtp))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException apiEx = (ApiException) ex;
+                    assertThat(apiEx.getErrorCode()).isEqualTo(ErrorCode.INVALID_OTP);
+                    assertThat(MessageResolver.defaultResolver().resolve(apiEx))
+                            .isEqualTo("Mã xác thực OTP chưa chính xác. Quý khách còn 4 lần thử.");
+                    assertThat(MessageResolver.forLocale(Locale.ENGLISH).resolve(apiEx))
+                            .isEqualTo("The OTP verification code is incorrect. You have 4 attempts remaining.");
+                });
+
+        OtpChallengeService.PasswordResetChallenge verifiedFp =
+                service.verifyPasswordResetChallenge(fp.challengeId(), fp.rawOtp());
+        assertThat(verifiedFp.keycloakId()).isEqualTo(kcId);
+
+        assertThatThrownBy(() -> service.verifyPasswordResetChallenge(fp.challengeId(), fp.rawOtp()))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CHALLENGE_EXPIRED);
+
+        for (int i = 0; i < 4; i++) {
+            service.createPasswordResetChallenge(kcId, "0987654312");
+        }
+        assertThatThrownBy(() -> service.createPasswordResetChallenge(kcId, "0987654312"))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException apiEx = (ApiException) ex;
+                    assertThat(apiEx.getErrorCode()).isEqualTo(ErrorCode.OTP_RATE_LIMIT_EXCEEDED);
+                    assertThat(MessageResolver.forLocale(Locale.ENGLISH).resolve(apiEx))
+                            .contains("more than 5 times in 1 hour");
+                });
+
+        for (int i = 0; i < 10; i++) {
+            service.assertLoginNotLocked("0912345678");
+            service.recordLoginFailure("0912345678");
+        }
+        assertThatThrownBy(() -> service.assertLoginNotLocked("0912345678"))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.LOGIN_RATE_LIMITED);
+        service.clearLoginFailures("0912345678");
+        service.assertLoginNotLocked("0912345678");
     }
 }

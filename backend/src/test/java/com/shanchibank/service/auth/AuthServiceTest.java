@@ -10,6 +10,7 @@ import com.shanchibank.domain.enums.UserStatus;
 import com.shanchibank.dto.auth.*;
 import com.shanchibank.exception.ApiException;
 import com.shanchibank.exception.ErrorCode;
+import com.shanchibank.i18n.MessageResolver;
 import com.shanchibank.repository.AccountRepository;
 import com.shanchibank.repository.DeviceRepository;
 import com.shanchibank.repository.EkycProfileRepository;
@@ -35,6 +36,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -86,7 +88,8 @@ class AuthServiceTest {
                 passwordEncoder,
                 jwtDecoder,
                 new TransactionTemplate(txManager),
-                props
+                props,
+                MessageResolver.defaultResolver()
         );
     }
 
@@ -651,6 +654,135 @@ class AuthServiceTest {
 
         AuthResponse res = authService.getMe(jwt, "dev-1");
         assertThat(res.user().roles()).containsExactly("CUSTOMER");
+    }
+
+    @Test
+    void registerSupportsCustomTenDigitAccountAndRejectsDuplicates() {
+        when(userRepository.existsByPhoneNumber("0912345678")).thenReturn(false);
+        when(keycloakAdminClient.findUserByUsername("0912345678")).thenReturn(Optional.empty());
+        when(accountRepository.existsByAccountNumber("8888666699")).thenReturn(false);
+        when(otpChallengeService.createRegisterChallenge(
+                eq("0912345678"), eq("Nguyen Van A"), eq("StrongPass!1"), anyString(),
+                eq("web-dev-1"), eq("Chrome"), eq("8888666699"), isNull()))
+                .thenReturn(new OtpChallengeService.CreatedChallenge("reg-custom", "112233", 300L));
+
+        AuthResponse res = authService.register(new RegisterRequest(
+                "0912345678", "Nguyen Van A", "StrongPass!1", "123456",
+                "web-dev-1", "Chrome", " 8888666699 ", null
+        ));
+        assertThat(res.status()).isEqualTo("REGISTER_OTP_REQUIRED");
+        assertThat(res.message()).contains("OTP");
+
+        when(userRepository.existsByPhoneNumber("0912345678")).thenReturn(true);
+        assertThatThrownBy(() -> authService.register(new RegisterRequest(
+                "0912345678", "Nguyen Van A", "StrongPass!1", "123456",
+                "web-dev-1", "Chrome", null, null)))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.PHONE_ALREADY_REGISTERED);
+
+        when(userRepository.existsByPhoneNumber("0912345678")).thenReturn(false);
+        when(accountRepository.existsByAccountNumber("8888666699")).thenReturn(true);
+        assertThatThrownBy(() -> authService.register(new RegisterRequest(
+                "0912345678", "Nguyen Van A", "StrongPass!1", "123456",
+                "web-dev-1", "Chrome", "8888666699", null)))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.ACCOUNT_NUMBER_TAKEN);
+    }
+
+    @Test
+    void forgotResetResendLogoutBlockedAndEnglishResolutionWork() {
+        when(keycloakAdminClient.findUserByUsername("0912345678")).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> authService.forgotPassword(new ForgotPasswordRequest("0912345678")))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException apiEx = (ApiException) ex;
+                    assertThat(apiEx.getErrorCode()).isEqualTo(ErrorCode.USER_NOT_FOUND);
+                    assertThat(apiEx.getMessageKey()).isEqualTo("error.auth.phone_not_registered");
+                    assertThat(MessageResolver.forLocale(Locale.ENGLISH).resolve(apiEx))
+                            .isEqualTo("This phone number is not registered with Shanchi Bank.");
+                });
+
+        UUID kcId = UUID.randomUUID();
+        when(keycloakAdminClient.findUserByUsername("0912345678"))
+                .thenReturn(Optional.of(new KeycloakUserRepresentation(kcId.toString(), "0912345678", true, Map.of())));
+        when(otpChallengeService.createPasswordResetChallenge(kcId, "0912345678"))
+                .thenReturn(new OtpChallengeService.CreatedChallenge("chal-fp", "654321", 300L));
+
+        ChallengeDto fpDto = authService.forgotPassword(new ForgotPasswordRequest("0912345678"));
+        assertThat(fpDto.challengeId()).isEqualTo("chal-fp");
+        assertThat(fpDto.maskedPhone()).isEqualTo("091****678");
+
+        when(otpChallengeService.verifyPasswordResetChallenge("chal-fp", "654321"))
+                .thenReturn(new OtpChallengeService.PasswordResetChallenge(kcId, "0912345678", "hash", 0));
+        authService.resetPassword(new ResetPasswordRequest("chal-fp", "654321", "NewPass!1"));
+        verify(keycloakAdminClient).resetPassword(kcId, "NewPass!1");
+        verify(otpChallengeService).clearLoginFailures("0912345678");
+
+        when(otpChallengeService.resendRegisterChallenge("chal-reg"))
+                .thenReturn(new OtpChallengeService.CreatedChallenge("chal-reg", "111222", 300L));
+        assertThat(authService.resendRegistrationOtp(new ResendChallengeRequest("chal-reg")).challengeId())
+                .isEqualTo("chal-reg");
+
+        when(otpChallengeService.resendDeviceChallenge("chal-dev"))
+                .thenReturn(new OtpChallengeService.CreatedChallenge("chal-dev", "333444", 300L));
+        assertThat(authService.resendDeviceOtp(new ResendChallengeRequest("chal-dev")).challengeId())
+                .isEqualTo("chal-dev");
+
+        authService.logout(new LogoutRequest("ref-logout"));
+        verify(keycloakAuthClient).logoutQuietly("ref-logout");
+
+        UserEntity blocked = UserEntity.builder()
+                .id(UUID.randomUUID()).keycloakId(kcId).phoneNumber("0912345678")
+                .fullName("Blocked").passwordHash("[KEYCLOAK_MANAGED]")
+                .pinCodeHash("hash").status(UserStatus.BLOCKED).build();
+        when(userRepository.findByPhoneNumber("0912345678")).thenReturn(Optional.of(blocked));
+        assertThatThrownBy(() -> authService.login(new LoginRequest("0912345678", "StrongPass!1", "dev-1", "Chrome")))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.ACCOUNT_BLOCKED);
+
+        PlatformTransactionManager txManager = new PlatformTransactionManager() {
+            @Override
+            public TransactionStatus getTransaction(org.springframework.transaction.TransactionDefinition definition) {
+                return new SimpleTransactionStatus();
+            }
+            @Override public void commit(TransactionStatus status) {}
+            @Override public void rollback(TransactionStatus status) {}
+        };
+        AuthService enAuthService = new AuthService(
+                userRepository, ekycProfileRepository, accountRepository, deviceRepository,
+                keycloakAdminClient, keycloakAuthClient, otpChallengeService, passwordEncoder,
+                jwtDecoder, new TransactionTemplate(txManager), props, MessageResolver.forLocale(Locale.ENGLISH)
+        );
+        UUID userId = UUID.randomUUID();
+        UserEntity active = UserEntity.builder()
+                .id(userId).keycloakId(kcId).phoneNumber("0912345678")
+                .fullName("Nguyen Van A").passwordHash("[KEYCLOAK_MANAGED]")
+                .pinCodeHash("hash").status(UserStatus.ACTIVE).build();
+        DeviceEntity unnamed = DeviceEntity.builder()
+                .id(UUID.randomUUID()).user(active).deviceId("dev-en")
+                .deviceName(null).trusted(true).lastSignedInAt(Instant.now()).build();
+        when(userRepository.findByKeycloakId(kcId)).thenReturn(Optional.of(active));
+        when(deviceRepository.findByUserIdAndDeviceId(userId, "dev-en")).thenReturn(Optional.of(unnamed));
+        when(deviceRepository.findAllByUserIdOrderByLastSignedInAtDesc(userId)).thenReturn(List.of(unnamed));
+        when(accountRepository.findAllByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of());
+        when(ekycProfileRepository.findByUserId(userId)).thenReturn(Optional.empty());
+        when(otpChallengeService.isSessionRevoked("sid-en")).thenReturn(false);
+
+        AuthResponse enMe = enAuthService.getMe(mockJwt(kcId, "0912345678", List.of("CUSTOMER"), "sid-en"), "dev-en");
+        assertThat(enMe.devices()).hasSize(1);
+        assertThat(enMe.devices().getFirst().deviceName()).isEqualTo("Unknown device");
+
+        when(otpChallengeService.isSessionRevoked("sid-revoked")).thenReturn(true);
+        assertThatThrownBy(() -> enAuthService.getMe(mockJwt(kcId, "0912345678", List.of("CUSTOMER"), "sid-revoked"), "dev-en"))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException apiEx = (ApiException) ex;
+                    assertThat(apiEx.getErrorCode()).isEqualTo(ErrorCode.DEVICE_NOT_TRUSTED);
+                    assertThat(apiEx.getMessageKey()).isEqualTo("error.device.session_transferred");
+                });
     }
 
     private Jwt mockJwt(UUID subject, String username, List<String> roles) {

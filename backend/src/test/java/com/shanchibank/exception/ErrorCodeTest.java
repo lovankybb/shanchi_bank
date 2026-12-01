@@ -1,5 +1,6 @@
 package com.shanchibank.exception;
 
+import com.shanchibank.i18n.MessageResolver;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -20,23 +21,39 @@ class ErrorCodeTest {
             "admin api",
             "backend",
             "json",
-            "request body"
+            "request body",
+            "payload",
+            "uuid",
+            "regex",
+            "redis",
+            "postgres",
+            "stacktrace",
+            "exception"
     );
 
     @Test
-    void allUserFacingErrorMessagesExcludeInternalTechnologyTerms() {
+    void allUserFacingErrorMessagesExcludeInternalTechnologyTermsInAllLocales() {
+        MessageResolver enResolver = MessageResolver.forLocale(Locale.ENGLISH);
         for (ErrorCode errorCode : ErrorCode.values()) {
-            String message = errorCode.getDefaultMessage();
-            assertThat(message)
-                    .as("defaultMessage for %s", errorCode.name())
-                    .isNotBlank();
-
-            String normalized = message.toLowerCase(Locale.ROOT);
-            for (String term : DISALLOWED_TECHNICAL_TERMS) {
-                assertThat(normalized)
-                        .as("defaultMessage for %s should not expose '%s'", errorCode.name(), term)
-                        .doesNotContain(term);
-            }
+            assertCleanMessage(errorCode.name() + " [vi]", errorCode.getDefaultMessage());
+            assertCleanMessage(errorCode.name() + " [en]", enResolver.get(errorCode.getMessageKey()));
         }
+    }
+
+    private void assertCleanMessage(String label, String message) {
+        assertThat(message)
+                .as("message for %s", label)
+                .isNotBlank()
+                .doesNotContain("{", "}");
+
+        String normalized = message.toLowerCase(Locale.ROOT);
+        for (String term : DISALLOWED_TECHNICAL_TERMS) {
+            assertThat(normalized)
+                    .as("message for %s should not expose '%s'", label, term)
+                    .doesNotContain(term);
+        }
+        assertThat(normalized)
+                .as("message for %s should not expose technical word 'token'", label)
+                .doesNotMatch(".*\\btoken\\b.*");
     }
 }

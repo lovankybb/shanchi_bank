@@ -6,11 +6,17 @@ import { OtpChallengeBanner } from '../components/OtpChallengeBanner';
 import { PasswordField } from '../components/PasswordField';
 import { Button, CenteredActionLink } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
+import { useFormServerErrors } from '../hooks/useFormServerErrors';
+import { useDocumentTitle, useI18n } from '../i18n/I18nContext';
 import { attachAccessibleValidation, validateFormOrFocusFirst } from '../utils/formAria';
 
 export function ResetPasswordPage() {
   const navigate = useNavigate();
+  const { t } = useI18n();
+  useDocumentTitle(t('resetPassword.pageTitle'));
+
   const { resetChallenge, resetPassword, loading, clearAlerts } = useAuth();
+  const { fieldErrors, applyApiError, clearFieldError, clearAllFieldErrors } = useFormServerErrors();
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const formRef = useRef<HTMLFormElement | null>(null);
@@ -26,60 +32,78 @@ export function ResetPasswordPage() {
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    clearAllFieldErrors();
     if (!validateFormOrFocusFirst(e.currentTarget)) return;
 
     try {
       await resetPassword(otp, newPassword);
       navigate('/login');
-    } catch {
-      // Error banner is handled by AuthContext
+    } catch (err) {
+      applyApiError(err, formRef.current);
     }
   };
 
   return (
-    <AuthLayout kicker="Security Check" heading="RESET PASSWORD">
+    <AuthLayout kicker={t('resetPassword.kicker')} heading={t('resetPassword.heading')}>
       <form ref={formRef} className="flex flex-col gap-5" method="POST" onSubmit={handleSubmit} noValidate>
-        <OtpChallengeBanner challenge={resetChallenge} onFillDevOtp={setOtp}>
-          Nhập mã OTP gửi tới <strong>{resetChallenge.maskedPhone}</strong> và mật khẩu mới.
+        <OtpChallengeBanner
+          challenge={resetChallenge}
+          onFillDevOtp={(code) => {
+            setOtp(code);
+            clearFieldError('otp');
+          }}
+        >
+          {t('resetPassword.bannerPrefix')} <strong>{resetChallenge.maskedPhone}</strong>{' '}
+          {t('resetPassword.bannerSuffix')}
         </OtpChallengeBanner>
 
         <TextFormField
           type="text"
           id="reset-otp"
           name="otp"
-          label="Mã OTP (6 số)"
+          label={t('resetPassword.otpLabel')}
           variant="otp"
           value={otp}
-          onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+          onChange={(e) => {
+            setOtp(e.target.value.replace(/\D/g, '').slice(0, 6));
+            clearFieldError('otp');
+          }}
           inputMode="numeric"
           autoComplete="one-time-code"
           pattern="\d{6}"
           maxLength={6}
           enterKeyHint="next"
           errorId="reset-otp-error"
-          errorText="Mã OTP phải gồm đúng 6 chữ số."
+          errorText={t('validation.otpSixDigits')}
+          serverError={fieldErrors.otp}
+          serverFieldName="otp"
           required
         />
 
         <PasswordField
           id="reset-new-password"
           name="new-password"
-          label="Mật khẩu mới"
+          label={t('resetPassword.newPasswordLabel')}
           value={newPassword}
-          onChange={setNewPassword}
+          onChange={(val) => {
+            setNewPassword(val);
+            clearFieldError('newPassword');
+          }}
           autoComplete="new-password"
           enterKeyHint="done"
           enforceComplexity
           errorId="reset-password-error"
-          errorText="Mật khẩu mới chưa đáp ứng yêu cầu bảo mật."
+          errorText={t('validation.newPasswordComplexity')}
+          serverError={fieldErrors.newPassword}
+          serverFieldName="newPassword"
         />
 
         <Button type="submit" variant="primary" disabled={loading}>
-          {loading ? 'Đang cập nhật...' : 'Reset password'}
+          {loading ? t('resetPassword.submitting') : t('resetPassword.submit')}
         </Button>
 
-        <CenteredActionLink to="/login" uppercase onClick={clearAlerts}>
-          HỦY
+        <CenteredActionLink to="/login" onClick={clearAlerts}>
+          {t('resetPassword.cancelLink')}
         </CenteredActionLink>
       </form>
     </AuthLayout>

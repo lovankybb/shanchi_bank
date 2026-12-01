@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useI18n } from '../i18n/I18nContext';
+import { syncControlAria } from '../utils/formAria';
 import { FieldGroup, LineInput } from './FormField';
 
 interface PasswordFieldProps {
@@ -12,6 +14,8 @@ interface PasswordFieldProps {
   enforceComplexity?: boolean;
   errorId: string;
   errorText: string;
+  serverError?: string;
+  serverFieldName?: string;
 }
 
 export function PasswordField({
@@ -25,31 +29,42 @@ export function PasswordField({
   enforceComplexity = false,
   errorId,
   errorText,
+  serverError,
+  serverFieldName,
 }: PasswordFieldProps) {
+  const { t } = useI18n();
   const [visible, setVisible] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const rulesId = `${id}-rules`;
+
+  useEffect(() => {
+    syncControlAria(inputRef.current);
+  }, [serverError]);
 
   return (
     <FieldGroup
       id={id}
       label={label}
+      required
       errorId={errorId}
       errorText={errorText}
+      serverError={serverError}
       beforeInput={
         enforceComplexity && (
           <ul
             id={rulesId}
             className="mb-2 list-disc pl-[18px] text-[0.78rem] leading-[1.45] text-secondary group-field-invalid:font-semibold group-field-invalid:text-error group-field-valid:invisible"
           >
-            <li>Tối thiểu 8 ký tự</li>
-            <li>Ít nhất 1 chữ hoa (A-Z) và 1 chữ thường (a-z)</li>
-            <li>Ít nhất 1 chữ số (0-9) và 1 ký tự đặc biệt</li>
+            <li>{t('passwordField.ruleLength')}</li>
+            <li>{t('passwordField.ruleCase')}</li>
+            <li>{t('passwordField.ruleNumberSpecial')}</li>
           </ul>
         )
       }
     >
       <div className="relative flex items-center">
         <LineInput
+          ref={inputRef}
           type={visible ? 'text' : 'password'}
           id={id}
           name={name}
@@ -59,15 +74,18 @@ export function PasswordField({
           enterKeyHint={enterKeyHint}
           required
           minLength={enforceComplexity ? 8 : 1}
+          maxLength={enforceComplexity ? 128 : undefined}
           pattern={enforceComplexity ? '(?=.*\\d)(?=.*[a-z])(?=.*[A-Z])(?=.*[\\W_]).{8,128}' : undefined}
           aria-describedby={enforceComplexity ? rulesId : undefined}
           data-error={errorId}
+          data-field={serverFieldName}
+          data-server-invalid={serverError ? 'true' : undefined}
         />
 
         <button
           type="button"
           className="absolute right-0.5 top-1/2 inline-flex -translate-y-1/2 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent p-1.5 text-heading transition-colors hover:bg-[#f2f2f2] focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
-          aria-label={visible ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+          aria-label={visible ? t('passwordField.hidePassword') : t('passwordField.showPassword')}
           aria-pressed={visible}
           onClick={() => setVisible((prev) => !prev)}
         >

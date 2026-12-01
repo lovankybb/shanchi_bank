@@ -5,11 +5,17 @@ import { TextFormField, VN_PHONE_REGEX } from '../components/FormField';
 import { PasswordField } from '../components/PasswordField';
 import { Button, CenteredActionLink } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
+import { useFormServerErrors } from '../hooks/useFormServerErrors';
+import { useDocumentTitle, useI18n } from '../i18n/I18nContext';
 import { attachAccessibleValidation, validateFormOrFocusFirst } from '../utils/formAria';
 
 export function RegisterPage() {
   const navigate = useNavigate();
+  const { t } = useI18n();
+  useDocumentTitle(t('register.pageTitle'));
+
   const { register, loading, clearAlerts } = useAuth();
+  const { fieldErrors, applyApiError, clearFieldError, clearAllFieldErrors } = useFormServerErrors();
 
   const [fullName, setFullName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -26,6 +32,7 @@ export function RegisterPage() {
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    clearAllFieldErrors();
     if (!validateFormOrFocusFirst(e.currentTarget)) return;
 
     try {
@@ -43,27 +50,32 @@ export function RegisterPage() {
       } else {
         navigate('/dashboard');
       }
-    } catch {
-      // Error banner is handled by AuthContext
+    } catch (err) {
+      applyApiError(err, formRef.current);
     }
   };
 
   return (
-    <AuthLayout kicker="Welcome !" heading="CREATE ACCOUNT">
+    <AuthLayout kicker={t('register.kicker')} heading={t('register.heading')}>
       <form ref={formRef} className="flex flex-col gap-5" method="POST" onSubmit={handleSubmit} noValidate>
         <TextFormField
           type="text"
           id="reg-fullname"
           name="fullName"
-          label="Họ và tên"
+          label={t('register.fullNameLabel')}
           value={fullName}
-          onChange={(e) => setFullName(e.target.value)}
+          onChange={(e) => {
+            setFullName(e.target.value);
+            clearFieldError('fullName');
+          }}
           autoComplete="name"
           enterKeyHint="next"
           minLength={2}
           maxLength={100}
           errorId="reg-fullname-error"
-          errorText="Nhập họ và tên từ 2 ký tự trở lên."
+          errorText={t('validation.fullNameInvalid')}
+          serverError={fieldErrors.fullName}
+          serverFieldName="fullName"
           required
         />
 
@@ -71,11 +83,14 @@ export function RegisterPage() {
           type="tel"
           id="reg-phone"
           name="phoneNumber"
-          label="Số điện thoại"
-          hint="Ví dụ: 0912345678 hoặc +84912345678"
+          label={t('register.phoneLabel')}
+          hint={t('register.phoneHint')}
           hintId="reg-phone-hint"
           value={phoneNumber}
-          onChange={(e) => setPhoneNumber(e.target.value)}
+          onChange={(e) => {
+            setPhoneNumber(e.target.value);
+            clearFieldError('phoneNumber');
+          }}
           autoComplete="username"
           inputMode="tel"
           spellCheck={false}
@@ -84,39 +99,51 @@ export function RegisterPage() {
           enterKeyHint="next"
           pattern={VN_PHONE_REGEX}
           errorId="reg-phone-error"
-          errorText="Số điện thoại Việt Nam không hợp lệ (10 số bắt đầu 03, 05, 07, 08, 09)."
+          errorText={t('validation.phoneInvalid')}
+          serverError={fieldErrors.phoneNumber}
+          serverFieldName="phoneNumber"
           required
         />
 
         <PasswordField
           id="reg-password"
           name="new-password"
-          label="Mật khẩu"
+          label={t('register.passwordLabel')}
           value={password}
-          onChange={setPassword}
+          onChange={(val) => {
+            setPassword(val);
+            clearFieldError('password');
+          }}
           autoComplete="new-password"
           enterKeyHint="next"
           enforceComplexity
           errorId="reg-password-error"
-          errorText="Mật khẩu chưa đạt đủ yêu cầu bảo mật ở trên."
+          errorText={t('validation.passwordComplexity')}
+          serverError={fieldErrors.password}
+          serverFieldName="password"
         />
 
         <TextFormField
           type="password"
           id="reg-pin"
           name="pinCode"
-          label="Mã PIN Smart OTP (6 số)"
-          hint="Dùng cho xác thực giao dịch và Smart OTP."
+          label={t('register.pinLabel')}
+          hint={t('register.pinHint')}
           hintId="reg-pin-hint"
           value={pinCode}
-          onChange={(e) => setPinCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+          onChange={(e) => {
+            setPinCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+            clearFieldError('pinCode');
+          }}
           inputMode="numeric"
           autoComplete="off"
           enterKeyHint="next"
           pattern="\d{6}"
           maxLength={6}
           errorId="reg-pin-error"
-          errorText="Mã PIN phải gồm đúng 6 chữ số."
+          errorText={t('validation.pinSixDigits')}
+          serverError={fieldErrors.pinCode}
+          serverFieldName="pinCode"
           required
         />
 
@@ -124,25 +151,31 @@ export function RegisterPage() {
           type="text"
           id="reg-account"
           name="accountNumber"
-          label="Số tài khoản mong muốn (tùy chọn)"
-          hint="Để trống nếu muốn dùng số điện thoại làm số tài khoản."
+          label={t('register.accountLabel')}
+          hint={t('register.accountHint')}
           hintId="reg-account-hint"
           value={accountNumber}
-          onChange={(e) => setAccountNumber(e.target.value)}
-          spellCheck={false}
-          autoCapitalize="characters"
+          onChange={(e) => {
+            setAccountNumber(e.target.value.replace(/\D/g, '').slice(0, 10));
+            clearFieldError('accountNumber');
+          }}
+          inputMode="numeric"
+          autoComplete="off"
           enterKeyHint="done"
-          pattern="^[A-Za-z0-9]{6,30}$"
+          pattern="\d{10}"
+          maxLength={10}
           errorId="reg-account-error"
-          errorText="Số tài khoản chỉ gồm 6–30 ký tự chữ hoặc số."
+          errorText={t('validation.accountTenDigits')}
+          serverError={fieldErrors.accountNumber}
+          serverFieldName="accountNumber"
         />
 
         <Button type="submit" variant="primary" disabled={loading}>
-          {loading ? 'Đang tạo tài khoản...' : 'Create account'}
+          {loading ? t('register.submitting') : t('register.submit')}
         </Button>
 
-        <CenteredActionLink to="/login" uppercase onClick={clearAlerts}>
-          ĐÃ CÓ TÀI KHOẢN? LOG IN
+        <CenteredActionLink to="/login" onClick={clearAlerts}>
+          {t('register.loginPrompt')}
         </CenteredActionLink>
       </form>
     </AuthLayout>

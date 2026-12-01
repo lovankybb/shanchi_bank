@@ -1,6 +1,7 @@
-import type { ComponentPropsWithRef, ReactNode } from 'react';
+import { useEffect, useRef, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
+import { syncControlAria } from '../utils/formAria';
 
-export const VN_PHONE_REGEX = '^(?:\\+84|0)(3|5|7|8|9)[0-9]{8}$';
+export const VN_PHONE_REGEX = '\\s*(?:\\+84|0)[\\s.\\-]*[35789](?:[\\s.\\-]*[0-9]){8}\\s*';
 
 export type LineInputVariant = 'default' | 'otp';
 
@@ -11,6 +12,17 @@ const INPUT_VARIANT_CLASSES: Record<LineInputVariant, string> = {
 
 const INPUT_BASE_CLASSES =
   'w-full rounded-none border-0 border-b-[1.5px] border-b-subtle bg-transparent text-ink transition-[border-color,background-color] duration-180 ease-in-out focus:border-b-ink focus:outline-none field-invalid:border-b-error field-invalid:bg-error/[0.04] field-valid:border-b-success';
+
+export function mergeInputRefs<T>(externalRef: Ref<T> | undefined, localRef: { current: T | null }) {
+  return (node: T | null) => {
+    localRef.current = node;
+    if (typeof externalRef === 'function') {
+      externalRef(node);
+    } else if (externalRef && typeof externalRef === 'object') {
+      (externalRef as { current: T | null }).current = node;
+    }
+  };
+}
 
 interface LineInputProps extends ComponentPropsWithRef<'input'> {
   variant?: LineInputVariant;
@@ -30,7 +42,7 @@ export function LineInput({ variant = 'default', className = '', ref, ...props }
 }
 
 /**
- * Validation message revealed only when an input inside the field group is :user-invalid.
+ * Validation message revealed only when an input inside the field group is :user-invalid or has a server field error.
  */
 export function FieldError({ id, message }: { id: string; message: string }) {
   return (
@@ -46,31 +58,40 @@ export function FieldError({ id, message }: { id: string; message: string }) {
 interface FieldGroupProps {
   id: string;
   label: string;
+  required?: boolean;
   hint?: string;
   hintId?: string;
   beforeInput?: ReactNode;
   errorId: string;
   errorText: string;
+  serverError?: string;
   children: ReactNode;
 }
 
 /**
- * Accessible form field wrapper pairing label, optional hint/rules, control slot, and deferred error message.
+ * Accessible form field wrapper pairing label, optional hint/rules, control slot, and deferred/server error message.
  */
 export function FieldGroup({
   id,
   label,
+  required = false,
   hint,
   hintId,
   beforeInput,
   errorId,
   errorText,
+  serverError,
   children,
 }: FieldGroupProps) {
   return (
     <div className="group flex flex-col">
       <label htmlFor={id} className="mb-1 text-sm font-medium text-muted">
         {label}
+        {required && (
+          <span className="ml-0.5 text-error" aria-hidden="true">
+            *
+          </span>
+        )}
       </label>
       {hint && (
         <p id={hintId} className="mb-1.5 text-[0.78rem] text-secondary">
@@ -79,7 +100,7 @@ export function FieldGroup({
       )}
       {beforeInput}
       {children}
-      <FieldError id={errorId} message={errorText} />
+      <FieldError id={errorId} message={serverError || errorText} />
     </div>
   );
 }
@@ -91,10 +112,12 @@ interface TextFormFieldProps extends Omit<LineInputProps, 'id'> {
   hintId?: string;
   errorId: string;
   errorText: string;
+  serverError?: string;
+  serverFieldName?: string;
 }
 
 /**
- * Complete labeled line-input field wired with accessible error tracking.
+ * Complete labeled line-input field wired with accessible client & server validation tracking.
  */
 export function TextFormField({
   id,
@@ -103,20 +126,38 @@ export function TextFormField({
   hintId,
   errorId,
   errorText,
+  serverError,
+  serverFieldName,
   variant = 'default',
   ref,
   ...inputProps
 }: TextFormFieldProps) {
+  const localRef = useRef<HTMLInputElement | null>(null);
   const describedBy = inputProps['aria-describedby'] ?? (hint ? hintId : undefined);
 
+  useEffect(() => {
+    syncControlAria(localRef.current);
+  }, [serverError]);
+
   return (
-    <FieldGroup id={id} label={label} hint={hint} hintId={hintId} errorId={errorId} errorText={errorText}>
+    <FieldGroup
+      id={id}
+      label={label}
+      required={Boolean(inputProps.required)}
+      hint={hint}
+      hintId={hintId}
+      errorId={errorId}
+      errorText={errorText}
+      serverError={serverError}
+    >
       <LineInput
-        ref={ref}
+        ref={mergeInputRefs(ref, localRef)}
         id={id}
         variant={variant}
         aria-describedby={describedBy}
         data-error={errorId}
+        data-field={serverFieldName}
+        data-server-invalid={serverError ? 'true' : undefined}
         {...inputProps}
       />
     </FieldGroup>

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { TextFormField } from './FormField';
 import { AlertBanner, Badge, Button } from './ui';
 import { extractApiErrorMessage, useAuth } from '../context/AuthContext';
+import { useFormServerErrors } from '../hooks/useFormServerErrors';
+import { useI18n } from '../i18n/I18nContext';
 import { attachAccessibleValidation, validateFormOrFocusFirst } from '../utils/formAria';
 import { formatRemainingSeconds } from '../utils/format';
 
@@ -14,6 +16,7 @@ interface DeviceTransferDialogProps {
  * Accessible native modal dialog for verifying Smart OTP PIN and issuing a one-time device transfer code.
  */
 export function DeviceTransferDialog({ open, onClose }: DeviceTransferDialogProps) {
+  const { lang, t } = useI18n();
   const {
     session,
     loading,
@@ -22,6 +25,7 @@ export function DeviceTransferDialog({ open, onClose }: DeviceTransferDialogProp
     generateTransferCode,
   } = useAuth();
 
+  const { fieldErrors, applyApiError, clearFieldError, clearAllFieldErrors } = useFormServerErrors();
   const [pinCode, setPinCode] = useState('');
   const [modalError, setModalError] = useState<string | null>(null);
   const [copiedTransferCode, setCopiedTransferCode] = useState(false);
@@ -42,6 +46,7 @@ export function DeviceTransferDialog({ open, onClose }: DeviceTransferDialogProp
 
     if (open && !dialog.open) {
       setModalError(null);
+      clearAllFieldErrors();
       setPinCode('');
       setCopiedTransferCode(false);
       setShowPinFormOverride(false);
@@ -49,7 +54,7 @@ export function DeviceTransferDialog({ open, onClose }: DeviceTransferDialogProp
     } else if (!open && dialog.open) {
       dialog.close();
     }
-  }, [open]);
+  }, [clearAllFieldErrors, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -83,6 +88,7 @@ export function DeviceTransferDialog({ open, onClose }: DeviceTransferDialogProp
       dialogRef.current.returnValue = '';
     }
     setModalError(null);
+    clearAllFieldErrors();
     setPinCode('');
     setCopiedTransferCode(false);
     setShowPinFormOverride(false);
@@ -92,6 +98,7 @@ export function DeviceTransferDialog({ open, onClose }: DeviceTransferDialogProp
   const handleGenerateTransferCode = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setModalError(null);
+    clearAllFieldErrors();
     if (!validateFormOrFocusFirst(e.currentTarget)) return;
 
     try {
@@ -102,7 +109,8 @@ export function DeviceTransferDialog({ open, onClose }: DeviceTransferDialogProp
       }
     } catch (err) {
       setPinCode('');
-      setModalError(extractApiErrorMessage(err));
+      applyApiError(err, pinFormRef.current);
+      setModalError(extractApiErrorMessage(err, lang));
       window.requestAnimationFrame(() => pinInputRef.current?.focus());
     }
   };
@@ -128,18 +136,18 @@ export function DeviceTransferDialog({ open, onClose }: DeviceTransferDialogProp
         <div className="flex items-start justify-between gap-4 border-b border-[#efefef] pb-4">
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center gap-2">
-              <Badge>Smart OTP PIN</Badge>
-              {hasActiveCode && <Badge tone="warning">Mã đang hiệu lực</Badge>}
+              <Badge>{t('transferDialog.badgePin')}</Badge>
+              {hasActiveCode && <Badge tone="warning">{t('transferDialog.badgeActive')}</Badge>}
             </div>
             <h1 id="device-transfer-dialog-title" className="font-serif text-[1.35rem] font-bold leading-snug text-heading">
-              {showingPinForm ? 'Lấy mã đổi thiết bị' : 'Mã xác thực chuyển thiết bị'}
+              {showingPinForm ? t('transferDialog.titlePinForm') : t('transferDialog.titleCodeView')}
             </h1>
           </div>
 
           <button
             type="button"
             onClick={requestClose}
-            aria-label="Đóng hộp thoại"
+            aria-label={t('transferDialog.closeLabel')}
             className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-transparent text-secondary transition-colors hover:bg-[#f2f2f2] hover:text-ink focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -151,8 +159,8 @@ export function DeviceTransferDialog({ open, onClose }: DeviceTransferDialogProp
 
         {pendingTransfer && (
           <AlertBanner variant="info" className="mb-0">
-            Đang có yêu cầu chuyển quyền truy cập sang thiết bị{' '}
-            <strong>{pendingTransfer.newDeviceName || 'Không xác định'}</strong>.
+            {t('transferDialog.pendingTransferPrefix')}{' '}
+            <strong>{pendingTransfer.newDeviceName || t('common.unknownDevice')}</strong>.
           </AlertBanner>
         )}
 
@@ -171,7 +179,7 @@ export function DeviceTransferDialog({ open, onClose }: DeviceTransferDialogProp
             noValidate
           >
             <p className="text-[0.84rem] leading-relaxed text-secondary">
-              Nhập mã PIN Smart OTP 6 số của bạn để phát hành mã xác thực 1 lần dùng cho thiết bị mới. Sau khi thiết bị mới xác nhận, thiết bị hiện tại sẽ tự động hủy liên kết.
+              {t('transferDialog.pinInstructions')}
             </p>
 
             <TextFormField
@@ -179,8 +187,8 @@ export function DeviceTransferDialog({ open, onClose }: DeviceTransferDialogProp
               type="password"
               id="transfer-pin"
               name="pinCode"
-              label="Mã PIN Smart OTP (6 số)"
-              hint="Nhập mã PIN Smart OTP đã tạo khi đăng ký tài khoản."
+              label={t('transferDialog.pinLabel')}
+              hint={t('transferDialog.pinHint')}
               hintId="transfer-pin-hint"
               inputMode="numeric"
               autoComplete="off"
@@ -188,10 +196,13 @@ export function DeviceTransferDialog({ open, onClose }: DeviceTransferDialogProp
               maxLength={6}
               enterKeyHint="done"
               errorId="transfer-pin-error"
-              errorText="Mã PIN Smart OTP phải gồm đúng 6 chữ số."
+              errorText={t('validation.pinSixDigits')}
+              serverError={fieldErrors.pinCode}
+              serverFieldName="pinCode"
               value={pinCode}
               onChange={(e) => {
                 setPinCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                clearFieldError('pinCode');
                 if (modalError) setModalError(null);
               }}
               required
@@ -199,10 +210,10 @@ export function DeviceTransferDialog({ open, onClose }: DeviceTransferDialogProp
 
             <div className="mt-1 grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_auto]">
               <Button type="submit" variant="primary" disabled={loading}>
-                {loading ? 'Đang tạo mã...' : 'Xác nhận & Lấy mã'}
+                {loading ? t('transferDialog.issuing') : t('transferDialog.confirmAndIssue')}
               </Button>
               <Button type="button" variant="secondary" className="sm:px-5" disabled={loading} onClick={requestClose}>
-                Hủy
+                {t('common.cancel')}
               </Button>
             </div>
           </form>
@@ -211,26 +222,30 @@ export function DeviceTransferDialog({ open, onClose }: DeviceTransferDialogProp
             <div className="flex flex-col gap-4">
               <div className="rounded-[12px] border border-dashed border-[#d97706] bg-[#fffbeb] p-5 text-center">
                 <div className="text-xs font-semibold uppercase tracking-[0.06em] text-[#92400e]">
-                  Mã xác thực chuyển thiết bị
+                  {t('transferDialog.codeBoxHeading')}
                 </div>
                 <div className="my-2.5 font-mono text-[2rem] font-bold tracking-[0.35em] text-[#78350f]">
                   {activeTransferCode.code}
                 </div>
                 <div className="mb-3.5 text-xs text-[#92400e]">
-                  Hiệu lực còn: <strong>{formatRemainingSeconds(transferCodeRemainingSeconds)}</strong> • Chỉ dùng 1 lần
+                  {t('transferDialog.remainingValidity')}{' '}
+                  <strong>{formatRemainingSeconds(transferCodeRemainingSeconds)}</strong> •{' '}
+                  {t('transferDialog.oneTimeOnly')}
                 </div>
                 <Button
                   ref={copyButtonRef}
                   variant="pill"
                   onClick={() => handleCopyTransferCode(activeTransferCode.code)}
                 >
-                  {copiedTransferCode ? 'Đã sao chép mã' : 'Sao chép mã'}
+                  {copiedTransferCode ? t('transferDialog.copiedCode') : t('transferDialog.copyCode')}
                 </Button>
               </div>
 
               <p className="text-[0.82rem] leading-relaxed text-secondary">
-                Nhập mã gồm 6 chữ số ở trên vào màn hình <strong>Xác thực thiết bị mới</strong> trên thiết bị{' '}
-                <strong>{pendingTransfer?.newDeviceName || 'mới'}</strong> để hoàn tất chuyển giao quyền truy cập.
+                {t('transferDialog.instructionsBefore')} <strong>{t('transferDialog.instructionsScreen')}</strong>{' '}
+                {t('transferDialog.instructionsMiddle')}{' '}
+                <strong>{pendingTransfer?.newDeviceName || t('transferDialog.instructionsDeviceFallback')}</strong>{' '}
+                {t('transferDialog.instructionsAfter')}
               </p>
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -240,14 +255,15 @@ export function DeviceTransferDialog({ open, onClose }: DeviceTransferDialogProp
                   disabled={loading}
                   onClick={() => {
                     setModalError(null);
+                    clearAllFieldErrors();
                     setPinCode('');
                     setShowPinFormOverride(true);
                   }}
                 >
-                  Tạo mã khác
+                  {t('transferDialog.generateAnother')}
                 </Button>
                 <Button type="button" variant="primary" onClick={requestClose}>
-                  Đóng
+                  {t('common.close')}
                 </Button>
               </div>
             </div>

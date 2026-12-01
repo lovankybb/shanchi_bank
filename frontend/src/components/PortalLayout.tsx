@@ -1,20 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { BrandEmblem } from './BrandMark';
+import { LanguageSwitcher } from './LanguageSwitcher';
 import { AuthAlerts, Button } from './ui';
 import { useAuth } from '../context/AuthContext';
-
-const PORTAL_NAV_ITEMS = [
-  { to: '/dashboard', label: 'Tổng quan', end: true },
-  { to: '/security', label: 'Bảo mật & Thiết bị', end: false },
-] as const;
+import { useI18n } from '../i18n/I18nContext';
 
 /**
- * Shared authenticated shell providing top navigation, session polling, and global status alerts.
+ * Shared authenticated shell providing top navigation, language switcher, session polling, and global status alerts.
  */
 export function PortalLayout() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { t } = useI18n();
   const {
     session,
     loading,
@@ -30,6 +28,11 @@ export function PortalLayout() {
   const lastFocusSyncRef = useRef(0);
   const navRef = useRef<HTMLElement | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const portalNavItems = [
+    { to: '/dashboard', label: t('layout.navOverview'), end: true },
+    { to: '/security', label: t('layout.navSecurity'), end: false },
+  ] as const;
 
   const hasPendingTransfer = Boolean(session?.pendingTransfer);
   const shouldPollSession = Boolean(activeTransferCode) || hasPendingTransfer;
@@ -100,12 +103,12 @@ export function PortalLayout() {
           >
             <BrandEmblem size="sm" />
             <div>
-              <div className="font-serif text-base font-bold tracking-[0.05em] text-heading">SHANCHI BANK</div>
-              <div className="text-[0.74rem] text-muted">Internet Banking Portal</div>
+              <div className="font-serif text-base font-bold tracking-[0.05em] text-heading">{t('common.brandName')}</div>
+              <div className="text-[0.74rem] text-muted">{t('common.portalSubtitle')}</div>
             </div>
           </Link>
 
-          <nav ref={navRef} className="flex items-center" aria-label="Điều hướng chính">
+          <nav ref={navRef} className="flex items-center" aria-label={t('layout.navAriaLabel')}>
             <button
               ref={menuButtonRef}
               type="button"
@@ -119,11 +122,11 @@ export function PortalLayout() {
                 <line x1="3" y1="12" x2="21" y2="12" />
                 <line x1="3" y1="18" x2="21" y2="18" />
               </svg>
-              <span>Danh mục</span>
+              <span>{t('layout.menuButton')}</span>
               {hasPendingTransfer && (
                 <span
                   className="h-2 w-2 rounded-full bg-[#d97706]"
-                  aria-label="Có yêu cầu đổi thiết bị mới"
+                  aria-label={t('layout.pendingSwitchBadgeLabel')}
                 />
               )}
             </button>
@@ -136,7 +139,7 @@ export function PortalLayout() {
                   : 'hidden'
               } min-[768px]:static min-[768px]:mt-0 min-[768px]:flex min-[768px]:flex-row min-[768px]:items-center min-[768px]:gap-2 min-[768px]:border-0 min-[768px]:bg-transparent min-[768px]:p-0 min-[768px]:shadow-none`}
             >
-              {PORTAL_NAV_ITEMS.map((item) => (
+              {portalNavItems.map((item) => (
                 <li key={item.to}>
                   <NavLink
                     to={item.to}
@@ -157,7 +160,7 @@ export function PortalLayout() {
                     {item.to === '/security' && hasPendingTransfer && (
                       <span
                         className="rounded-full bg-[#fef3c7] px-2 py-0.5 text-[0.7rem] font-semibold text-[#92400e]"
-                        aria-label="Có yêu cầu chuyển thiết bị đang chờ"
+                        aria-label={t('layout.pendingTransferNavLabel')}
                       >
                         1
                       </span>
@@ -168,13 +171,16 @@ export function PortalLayout() {
             </ul>
           </nav>
 
-          <div className="flex shrink-0 items-center gap-3.5">
+          <div className="flex shrink-0 items-center gap-3">
+            <LanguageSwitcher />
             <div className="hidden flex-col items-end leading-tight sm:flex">
-              <span className="text-[0.85rem] font-semibold text-heading">{user?.fullName || 'Khách hàng'}</span>
+              <span className="text-[0.85rem] font-semibold text-heading">
+                {user?.fullName || t('common.customerFallback')}
+              </span>
               <span className="text-xs text-muted">{user?.phoneNumber}</span>
             </div>
             <Button variant="outline" onClick={handleLogout} disabled={loading}>
-              Đăng xuất
+              {t('layout.logout')}
             </Button>
           </div>
         </div>

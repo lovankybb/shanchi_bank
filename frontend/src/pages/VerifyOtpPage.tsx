@@ -2,31 +2,13 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import { AuthLayout } from '../components/AuthLayout';
 import { OtpVerificationForm } from '../components/OtpVerificationForm';
 import { useAuth, type OtpVerificationMode } from '../context/AuthContext';
-
-const OTP_COPY: Record<OtpVerificationMode, { kicker: string; heading: string; description: string; backPath: string }> = {
-  register: {
-    kicker: 'Phone Verification',
-    heading: 'VERIFY PHONE',
-    description: 'Nhập mã OTP 6 chữ số để xác thực số điện thoại đăng ký tài khoản cho',
-    backPath: '/register',
-  },
-  device: {
-    kicker: 'Security Check',
-    heading: 'VERIFY DEVICE',
-    description: 'Tài khoản chưa có thiết bị tin cậy. Nhập mã OTP 6 chữ số để liên kết thiết bị này cho',
-    backPath: '/login',
-  },
-  'device-switch': {
-    kicker: 'Device Switch • Bước 1/2',
-    heading: 'VERIFY PHONE OTP',
-    description:
-      'Bước 1/2: Nhập mã OTP 6 chữ số gửi về số điện thoại để tiếp tục bước xác thực trên thiết bị cũ cho',
-    backPath: '/login',
-  },
-};
+import { useDocumentTitle, useI18n } from '../i18n/I18nContext';
 
 export function VerifyOtpPage() {
   const navigate = useNavigate();
+  const { t } = useI18n();
+  useDocumentTitle(t('verifyOtp.pageTitle'));
+
   const { pendingOtp, pendingDeviceTransfer, loading, verifyPendingOtp, resendPendingOtp, clearPendingOtp, clearAlerts } =
     useAuth();
 
@@ -37,18 +19,35 @@ export function VerifyOtpPage() {
     return <Navigate to="/login" replace />;
   }
 
-  const copy = OTP_COPY[pendingOtp.mode];
+  const copyMap: Record<OtpVerificationMode, { kicker: string; heading: string; description: string; backPath: string }> = {
+    register: {
+      kicker: t('verifyOtp.registerKicker'),
+      heading: t('verifyOtp.registerHeading'),
+      description: t('verifyOtp.registerDescription'),
+      backPath: '/register',
+    },
+    device: {
+      kicker: t('verifyOtp.deviceKicker'),
+      heading: t('verifyOtp.deviceHeading'),
+      description: t('verifyOtp.deviceDescription'),
+      backPath: '/login',
+    },
+    'device-switch': {
+      kicker: t('verifyOtp.switchKicker'),
+      heading: t('verifyOtp.switchHeading'),
+      description: t('verifyOtp.switchDescription'),
+      backPath: '/login',
+    },
+  };
+
+  const copy = copyMap[pendingOtp.mode];
 
   const handleVerify = async (otp: string) => {
-    try {
-      const nextStatus = await verifyPendingOtp(otp);
-      if (nextStatus === 'DEVICE_TRANSFER_CODE_REQUIRED') {
-        navigate('/verify-device-transfer');
-      } else if (nextStatus) {
-        navigate('/dashboard');
-      }
-    } catch {
-      // Error banner is handled by AuthContext
+    const nextStatus = await verifyPendingOtp(otp);
+    if (nextStatus === 'DEVICE_TRANSFER_CODE_REQUIRED') {
+      navigate('/verify-device-transfer');
+    } else if (nextStatus) {
+      navigate('/dashboard');
     }
   };
 

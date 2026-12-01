@@ -32,10 +32,10 @@
   --shadow-bank-card: 0 12px 28px rgba(0, 0, 0, 0.16);
 }
 
-@custom-variant field-invalid (&:is(:user-invalid, .user-invalid-fallback));
-@custom-variant field-valid (&:is(:user-valid, .user-valid-fallback));
-@custom-variant group-field-invalid (.group:has(:is(input:user-invalid, input.user-invalid-fallback)) &);
-@custom-variant group-field-valid (.group:has(:is(input:user-valid, input.user-valid-fallback)) &);
+@custom-variant field-invalid (&:is(:user-invalid, .user-invalid-fallback, [data-server-invalid="true"]));
+@custom-variant field-valid (&:is(:user-valid, .user-valid-fallback):not([data-server-invalid="true"]));
+@custom-variant group-field-invalid (.group:has(:is(input:user-invalid, input.user-invalid-fallback, input[data-server-invalid="true"])) &);
+@custom-variant group-field-valid (.group:has(:is(input:user-valid, input.user-valid-fallback):not([data-server-invalid="true"])) &);
 
 @layer base {
   html,

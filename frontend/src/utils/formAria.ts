@@ -54,15 +54,20 @@ function announceError(el: HTMLInputElement): void {
   }, 500);
 }
 
-export function attachAccessibleValidation(form: HTMLFormElement): () => void {
+/**
+ * Synchronizes a single form control's aria-invalid and aria-describedby state
+ * with native :user-invalid, fallback interaction state, and server field errors.
+ */
+export function syncControlAria(target: EventTarget | null, announce = false): void {
+  if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement)) {
+    return;
+  }
+
   const supportsUserInvalid = typeof CSS !== 'undefined' && CSS.supports('selector(:user-invalid)');
+  const hasServerInvalid = target.hasAttribute('data-server-invalid');
 
-  const syncControl = (target: EventTarget | null, announce = false) => {
-    if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement)) {
-      return;
-    }
-
-    let invalid = false;
+  let invalid = hasServerInvalid;
+  if (!hasServerInvalid) {
     if (supportsUserInvalid) {
       invalid = target.matches(':user-invalid');
     } else {
@@ -73,28 +78,32 @@ export function attachAccessibleValidation(form: HTMLFormElement): () => void {
         target.classList.toggle('user-valid-fallback', !invalid);
       }
     }
+  }
 
-    if (invalid) {
-      if (announce && target instanceof HTMLInputElement && !announced.has(target)) {
-        announceError(target);
-        announced.add(target);
-      }
-      target.setAttribute('aria-invalid', 'true');
-      linkError(target, true);
-      flagged.add(target);
-    } else if (flagged.has(target) || target.getAttribute('aria-invalid') !== 'true') {
-      target.setAttribute('aria-invalid', 'false');
-      linkError(target, false);
-      flagged.delete(target);
-      announced.delete(target);
-      if (announcedField === target && announcerEl) {
-        window.clearTimeout(announceTimer);
-        announcerEl.textContent = '';
-      }
+  if (invalid) {
+    if (announce && target instanceof HTMLInputElement && !announced.has(target)) {
+      announceError(target);
+      announced.add(target);
     }
-  };
+    target.setAttribute('aria-invalid', 'true');
+    linkError(target, true);
+    flagged.add(target);
+  } else if (flagged.has(target) || target.getAttribute('aria-invalid') !== 'true') {
+    target.setAttribute('aria-invalid', 'false');
+    linkError(target, false);
+    flagged.delete(target);
+    announced.delete(target);
+    if (announcedField === target && announcerEl) {
+      window.clearTimeout(announceTimer);
+      announcerEl.textContent = '';
+    }
+  }
+}
 
-  form.querySelectorAll('input, select, textarea').forEach((el) => syncControl(el));
+export function attachAccessibleValidation(form: HTMLFormElement): () => void {
+  const supportsUserInvalid = typeof CSS !== 'undefined' && CSS.supports('selector(:user-invalid)');
+
+  form.querySelectorAll('input, select, textarea').forEach((el) => syncControlAria(el));
 
   const onBlur = (e: Event) => {
     if (!supportsUserInvalid && e.target instanceof HTMLElement) {
@@ -102,7 +111,7 @@ export function attachAccessibleValidation(form: HTMLFormElement): () => void {
       s.hasBlurred = true;
       dirtyState.set(e.target, s);
     }
-    syncControl(e.target, true);
+    syncControlAria(e.target, true);
   };
 
   const onInput = (e: Event) => {
@@ -112,11 +121,11 @@ export function attachAccessibleValidation(form: HTMLFormElement): () => void {
       dirtyState.set(e.target, s);
     }
     if (e.target instanceof HTMLElement && e.target.hasAttribute('aria-invalid')) {
-      syncControl(e.target, false);
+      syncControlAria(e.target, false);
     }
   };
 
-  const onChange = (e: Event) => syncControl(e.target, true);
+  const onChange = (e: Event) => syncControlAria(e.target, true);
 
   const onInvalid = (e: Event) => {
     if (e.target instanceof HTMLElement) {
@@ -125,7 +134,7 @@ export function attachAccessibleValidation(form: HTMLFormElement): () => void {
       }
       announced.add(e.target);
     }
-    syncControl(e.target, false);
+    syncControlAria(e.target, false);
   };
 
   const onReset = () => {
@@ -134,7 +143,7 @@ export function attachAccessibleValidation(form: HTMLFormElement): () => void {
         if (el instanceof HTMLElement) {
           dirtyState.delete(el);
           el.classList.remove('user-invalid-fallback', 'user-valid-fallback');
-          syncControl(el, false);
+          syncControlAria(el, false);
         }
       });
     });
@@ -165,4 +174,31 @@ export function validateFormOrFocusFirst(form: HTMLFormElement): boolean {
     firstInvalid.focus();
   }
   return false;
+}
+
+/**
+ * Focuses the first form control matching a server-returned fieldErrors key.
+ */
+export function focusFirstServerErrorField(
+  form: HTMLFormElement | null,
+  fieldErrors: Record<string, string>,
+): void {
+  if (!form) return;
+  const keys = Object.keys(fieldErrors);
+  if (keys.length === 0) return;
+
+  window.requestAnimationFrame(() => {
+    for (const key of keys) {
+      const byDataField = form.querySelector(`[data-field="${CSS.escape(key)}"]`);
+      if (byDataField instanceof HTMLElement) {
+        byDataField.focus();
+        return;
+      }
+      const byName = form.querySelector(`[name="${CSS.escape(key)}"]`);
+      if (byName instanceof HTMLElement) {
+        byName.focus();
+        return;
+      }
+    }
+  });
 }

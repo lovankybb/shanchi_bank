@@ -4,10 +4,15 @@ import { AuthLayout } from '../components/AuthLayout';
 import { TextFormField } from '../components/FormField';
 import { AlertBanner, Button } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
+import { useFormServerErrors } from '../hooks/useFormServerErrors';
+import { useDocumentTitle, useI18n } from '../i18n/I18nContext';
 import { attachAccessibleValidation, validateFormOrFocusFirst } from '../utils/formAria';
 
 export function VerifyDeviceTransferPage() {
   const navigate = useNavigate();
+  const { t } = useI18n();
+  useDocumentTitle(t('verifyDeviceTransfer.pageTitle'));
+
   const {
     pendingDeviceTransfer,
     loading,
@@ -15,6 +20,7 @@ export function VerifyDeviceTransferPage() {
     cancelPendingDeviceTransfer,
   } = useAuth();
 
+  const { fieldErrors, applyApiError, clearFieldError, clearAllFieldErrors } = useFormServerErrors();
   const [transferCode, setTransferCode] = useState('');
   const formRef = useRef<HTMLFormElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -34,13 +40,14 @@ export function VerifyDeviceTransferPage() {
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    clearAllFieldErrors();
     if (!validateFormOrFocusFirst(e.currentTarget)) return;
 
     try {
       await verifyPendingDeviceTransfer(transferCode);
       navigate('/dashboard');
-    } catch {
-      // Error banner and expired-session cleanup are handled by AuthContext
+    } catch (err) {
+      applyApiError(err, formRef.current);
     }
   };
 
@@ -50,19 +57,23 @@ export function VerifyDeviceTransferPage() {
   };
 
   return (
-    <AuthLayout kicker="Device Switch • Bước 2/2" heading="DIGITAL OTP" showDeviceBar={false}>
+    <AuthLayout kicker={t('verifyDeviceTransfer.kicker')} heading={t('verifyDeviceTransfer.heading')} showDeviceBar={false}>
       <form ref={formRef} className="flex flex-col gap-5" method="POST" onSubmit={handleSubmit} noValidate>
         <AlertBanner variant="info">
           <h2 className="mb-1 text-sm font-bold text-heading">
-            Yêu cầu mã xác nhận từ thiết bị cũ
+            {t('verifyDeviceTransfer.alertTitle')}
           </h2>
           <p className="text-[0.84rem] text-secondary">
-            Vui lòng mở Shanchi Bank trên thiết bị cũ{' '}
-            <strong className="text-heading">{pendingDeviceTransfer.currentDeviceName || 'Không xác định'}</strong>, vào
-            mục <strong className="text-heading">Bảo mật &amp; Thiết bị</strong> → chọn{' '}
-            <strong className="text-heading">Lấy mã đổi thiết bị</strong> và nhập{' '}
-            <strong className="text-heading">Mã PIN Smart OTP</strong> để lấy mã cấp cho thiết bị mới{' '}
-            <strong className="text-heading">{pendingDeviceTransfer.newDeviceName || 'Không xác định'}</strong>.
+            {t('verifyDeviceTransfer.alertStep1')}{' '}
+            <strong className="text-heading">{pendingDeviceTransfer.currentDeviceName || t('common.unknownDevice')}</strong>
+            {t('verifyDeviceTransfer.alertStep2')}{' '}
+            <strong className="text-heading">{t('verifyDeviceTransfer.alertMenu')}</strong> →{' '}
+            {t('verifyDeviceTransfer.alertStep3')}{' '}
+            <strong className="text-heading">{t('verifyDeviceTransfer.alertAction')}</strong>{' '}
+            {t('verifyDeviceTransfer.alertStep4')}{' '}
+            <strong className="text-heading">{t('verifyDeviceTransfer.alertPin')}</strong>{' '}
+            {t('verifyDeviceTransfer.alertStep5')}{' '}
+            <strong className="text-heading">{pendingDeviceTransfer.newDeviceName || t('common.unknownDevice')}</strong>.
           </p>
         </AlertBanner>
 
@@ -71,8 +82,10 @@ export function VerifyDeviceTransferPage() {
           type="text"
           id="transfer-code"
           name="transferCode"
-          label="Mã xác thực từ thiết bị cũ (6 số)"
-          hint={`Hiệu lực phiên chuyển đổi: ${Math.floor(pendingDeviceTransfer.expiresInSeconds / 60)} phút.`}
+          label={t('verifyDeviceTransfer.codeLabel')}
+          hint={t('verifyDeviceTransfer.codeHint', {
+            minutes: Math.floor(pendingDeviceTransfer.expiresInSeconds / 60),
+          })}
           hintId="transfer-code-hint"
           variant="otp"
           inputMode="numeric"
@@ -81,18 +94,23 @@ export function VerifyDeviceTransferPage() {
           maxLength={6}
           enterKeyHint="done"
           errorId="transfer-code-error"
-          errorText="Vui lòng nhập mã xác thực gồm đúng 6 chữ số từ thiết bị cũ."
+          errorText={t('validation.transferCodeSixDigits')}
+          serverError={fieldErrors.transferCode}
+          serverFieldName="transferCode"
           value={transferCode}
-          onChange={(e) => setTransferCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+          onChange={(e) => {
+            setTransferCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+            clearFieldError('transferCode');
+          }}
           required
         />
 
         <Button type="submit" variant="primary" disabled={loading}>
-          {loading ? 'Đang kích hoạt thiết bị...' : 'Hoàn tất chuyển thiết bị'}
+          {loading ? t('verifyDeviceTransfer.submitting') : t('verifyDeviceTransfer.submit')}
         </Button>
 
         <Button type="button" variant="secondary" disabled={loading} onClick={handleCancel}>
-          Hủy chuyển thiết bị
+          {t('verifyDeviceTransfer.cancelButton')}
         </Button>
       </form>
     </AuthLayout>

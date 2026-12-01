@@ -1,21 +1,31 @@
+import { getStoredLanguage, type Language } from '../i18n/types';
+
+function toIntlLocale(lang: Language): string {
+  return lang === 'en' ? 'en-US' : 'vi-VN';
+}
+
 /**
- * Formats an amount in Vietnamese Dong (or given currency code) using vi-VN locale.
+ * Formats an amount in Vietnamese Dong (or given currency code) using the active display locale.
  */
-export function formatVnd(amount: number, currency: string): string {
-  return new Intl.NumberFormat('vi-VN', {
+export function formatVnd(amount: number, currency: string, lang: Language = getStoredLanguage()): string {
+  return new Intl.NumberFormat(toIntlLocale(lang), {
     style: 'currency',
     currency: currency || 'VND',
   }).format(amount);
 }
 
 /**
- * Formats an ISO timestamp into short Vietnamese date and time, returning a fallback if invalid.
+ * Formats an ISO timestamp into short localized date and time, returning a fallback if invalid.
  */
-export function formatDateTime(iso?: string | null, fallback = '—'): string {
+export function formatDateTime(
+  iso?: string | null,
+  fallback = '—',
+  lang: Language = getStoredLanguage(),
+): string {
   if (!iso) return fallback;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return fallback;
-  return new Intl.DateTimeFormat('vi-VN', {
+  return new Intl.DateTimeFormat(toIntlLocale(lang), {
     dateStyle: 'short',
     timeStyle: 'short',
   }).format(d);

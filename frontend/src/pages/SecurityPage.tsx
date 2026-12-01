@@ -2,13 +2,17 @@ import { useState } from 'react';
 import { DeviceTransferDialog } from '../components/DeviceTransferDialog';
 import { AlertBanner, Badge, Button, DashboardCard } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
+import { useDocumentTitle, useI18n } from '../i18n/I18nContext';
 import type { BoundDevice } from '../types/auth';
 import { formatDateTime, formatRemainingSeconds } from '../utils/format';
 
 /**
- * Dedicated security & device management page housing Digital OTP device transfer, trusted devices, and account security summary.
+ * Dedicated security & device management page housing Smart OTP device transfer, trusted devices, and account security summary.
  */
 export function SecurityPage() {
+  const { lang, t } = useI18n();
+  useDocumentTitle(t('security.pageTitle'));
+
   const {
     session,
     loading,
@@ -35,54 +39,54 @@ export function SecurityPage() {
       <section className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="mb-1 text-xs font-semibold uppercase tracking-[0.08em] text-muted">
-            An toàn &amp; Quyền truy cập
+            {t('security.eyebrow')}
           </p>
           <h1 className="font-serif text-[2rem] font-bold leading-tight text-heading">
-            Bảo mật &amp; Thiết bị
+            {t('security.heading')}
           </h1>
           <p className="mt-1.5 text-[0.88rem] text-secondary">
-            Quản lý thiết bị tin cậy, cấp mã đổi thiết bị Digital OTP và cài đặt bảo mật tài khoản.
+            {t('security.subtitle')}
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <Badge tone="success">{trustedDeviceCount} thiết bị tin cậy</Badge>
-          {pendingTransfer && <Badge tone="warning">Có yêu cầu đổi thiết bị</Badge>}
+          <Badge tone="success">{t('security.trustedBadge', { count: trustedDeviceCount })}</Badge>
+          {pendingTransfer && <Badge tone="warning">{t('security.pendingBadge')}</Badge>}
         </div>
       </section>
 
       <div className="grid grid-cols-1 items-start gap-6 min-[961px]:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <div className="flex flex-col gap-6">
           <DashboardCard
-            title="Digital OTP — Đổi thiết bị"
+            title={t('security.transferCardTitle')}
             headerRight={
               <Badge tone={hasActiveCode ? 'warning' : 'neutral'}>
-                {hasActiveCode ? 'Mã đang hiệu lực' : 'Smart OTP PIN'}
+                {hasActiveCode ? t('security.codeActiveBadge') : t('security.codePinBadge')}
               </Badge>
             }
           >
             <div className="flex flex-col gap-4">
               {pendingTransfer ? (
                 <AlertBanner variant="info" className="mb-0">
-                  Đang có yêu cầu chuyển quyền truy cập sang thiết bị{' '}
-                  <strong>{pendingTransfer.newDeviceName || 'Không xác định'}</strong>. Nhấn{' '}
-                  <strong>Lấy mã đổi thiết bị</strong> và nhập Mã PIN Smart OTP để cấp mã xác nhận.
+                  {t('security.pendingAlertBefore')}{' '}
+                  <strong>{pendingTransfer.newDeviceName || t('common.unknownDevice')}</strong>.{' '}
+                  {t('security.pendingAlertMiddle')} <strong>{t('security.pendingAlertAction')}</strong>{' '}
+                  {t('security.pendingAlertAfter')}
                 </AlertBanner>
               ) : (
                 <p className="text-[0.84rem] leading-relaxed text-secondary">
-                  Mỗi tài khoản Shanchi Bank chỉ liên kết với một thiết bị tin cậy tại một thời điểm. Khi đăng nhập trên
-                  thiết bị mới, bạn cần xác thực Smart OTP PIN tại đây để phát hành mã chuyển giao 6 số.
+                  {t('security.singleDeviceExplanation')}
                 </p>
               )}
 
               {hasActiveCode && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-dashed border-[#d97706] bg-[#fffbeb] px-4 py-3 text-[0.84rem] text-[#92400e]">
                   <span>
-                    Mã xác thực 1 lần đang hiệu lực • Còn{' '}
+                    {t('security.activeCodeBanner')}{' '}
                     <strong>{formatRemainingSeconds(transferCodeRemainingSeconds)}</strong>
                   </span>
                   <Button variant="pill" onClick={() => setTransferDialogOpen(true)}>
-                    Xem mã
+                    {t('security.viewCode')}
                   </Button>
                 </div>
               )}
@@ -93,21 +97,21 @@ export function SecurityPage() {
                   disabled={loading}
                   onClick={() => setTransferDialogOpen(true)}
                 >
-                  {hasActiveCode ? 'Xem mã đổi thiết bị' : 'Lấy mã đổi thiết bị'}
+                  {hasActiveCode ? t('security.viewTransferCode') : t('security.getTransferCode')}
                 </Button>
                 <Button variant="secondary" className="sm:px-5" disabled={loading} onClick={checkMe}>
-                  Kiểm tra yêu cầu
+                  {t('security.checkRequests')}
                 </Button>
               </div>
             </div>
           </DashboardCard>
 
           <DashboardCard
-            title={`Thiết bị tin cậy (${trustedDeviceCount})`}
-            headerRight={<span className="text-[0.82rem] text-muted">Liên kết thiết bị</span>}
+            title={t('security.trustedCardTitle', { count: trustedDeviceCount })}
+            headerRight={<span className="text-[0.82rem] text-muted">{t('security.trustedCardSubtitle')}</span>}
           >
             {devices.length === 0 ? (
-              <p className="text-[0.82rem] text-muted">Chưa có thiết bị nào được gắn kết.</p>
+              <p className="text-[0.82rem] text-muted">{t('security.noDevices')}</p>
             ) : (
               <div className="flex flex-col">
                 {devices.map((dev) => (
@@ -117,18 +121,18 @@ export function SecurityPage() {
                   >
                     <div>
                       <div className="mb-[3px] flex flex-wrap items-center gap-1.5">
-                        <strong>{dev.deviceName || 'Không xác định'}</strong>
-                        {dev.trusted && <Badge tone="success">Đang liên kết</Badge>}
-                        {dev.currentDevice && <Badge tone="success">Hiện tại</Badge>}
-                        {!dev.trusted && <Badge>Đã hủy liên kết</Badge>}
+                        <strong>{dev.deviceName || t('common.unknownDevice')}</strong>
+                        {dev.trusted && <Badge tone="success">{t('security.badgeLinked')}</Badge>}
+                        {dev.currentDevice && <Badge tone="success">{t('security.badgeCurrent')}</Badge>}
+                        {!dev.trusted && <Badge>{t('security.badgeUnlinked')}</Badge>}
                       </div>
                       <div className="text-[0.76rem] text-secondary">
-                        Đăng nhập: {formatDateTime(dev.lastSignedInAt)}
+                        {t('security.lastSignedInPrefix')} {formatDateTime(dev.lastSignedInAt, '—', lang)}
                       </div>
                     </div>
                     {dev.trusted && !dev.currentDevice && (
                       <Button variant="pill" disabled={loading} onClick={() => revokeDevice(dev.id)}>
-                        Thu hồi
+                        {t('security.revokeButton')}
                       </Button>
                     )}
                   </div>
@@ -139,20 +143,23 @@ export function SecurityPage() {
         </div>
 
         <aside className="flex flex-col gap-6">
-          <DashboardCard title="Lớp bảo vệ tài khoản" headerRight={<Badge tone="success">Đã kích hoạt</Badge>}>
+          <DashboardCard
+            title={t('security.protectionCardTitle')}
+            headerRight={<Badge tone="success">{t('security.protectionActiveBadge')}</Badge>}
+          >
             <dl className="flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-3 border-b border-[#f0f0f0] pb-2.5">
-                <dt className="text-xs text-muted">Mật khẩu đăng nhập</dt>
-                <dd className="text-[0.84rem] font-medium text-heading">Đã thiết lập</dd>
+                <dt className="text-xs text-muted">{t('security.loginPasswordLabel')}</dt>
+                <dd className="text-[0.84rem] font-medium text-heading">{t('security.loginPasswordStatus')}</dd>
               </div>
               <div className="flex items-center justify-between gap-3 border-b border-[#f0f0f0] pb-2.5">
-                <dt className="text-xs text-muted">Smart OTP PIN</dt>
-                <dd className="text-[0.84rem] font-medium text-heading">Đã thiết lập (6 số)</dd>
+                <dt className="text-xs text-muted">{t('security.smartOtpPinLabel')}</dt>
+                <dd className="text-[0.84rem] font-medium text-heading">{t('security.smartOtpPinStatus')}</dd>
               </div>
               <div className="flex items-center justify-between gap-3">
-                <dt className="text-xs text-muted">Xác thực chip NFC</dt>
+                <dt className="text-xs text-muted">{t('security.nfcChipLabel')}</dt>
                 <dd className="text-[0.84rem] font-medium text-heading">
-                  {user?.nfcVerified ? 'Đã xác thực' : 'Chưa thực hiện'}
+                  {user?.nfcVerified ? t('dashboard.nfcDone') : t('dashboard.nfcPending')}
                 </dd>
               </div>
             </dl>

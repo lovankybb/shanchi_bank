@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ApiError,
   cancelDeviceSwitch,
@@ -19,6 +19,8 @@ import {
   verifyLoginOtp,
   verifyRegistrationOtp,
 } from '../api/authApi';
+import { translateForLanguage, useI18n } from '../i18n/I18nContext';
+import { getStoredLanguage, type Language } from '../i18n/types';
 import type {
   AuthResponse,
   DeviceSwitchPrompt,
@@ -29,6 +31,15 @@ import type {
 import { getOrCreateDeviceId, getReadableDeviceName, rotateSimulatedDeviceId } from '../utils/device';
 
 const TOKEN_STORAGE_KEY = 'shanchi_tokens';
+
+const HIDDEN_VALIDATION_FIELDS = new Set([
+  'deviceId',
+  'deviceName',
+  'challengeId',
+  'transferChallengeId',
+  'confirmationId',
+  'refreshToken',
+]);
 
 interface StoredTokens {
   accessToken: string;
@@ -92,24 +103,30 @@ interface AuthContextValue {
 }
 
 /**
- * Extracts a user-facing Vietnamese error message from an API or network failure.
+ * Extracts a localized user-facing error message from an API or network failure.
+ * Prioritizes hidden-field validation errors when inputs cannot display them inline.
  */
-export function extractApiErrorMessage(err: unknown): string {
+export function extractApiErrorMessage(err: unknown, lang: Language = getStoredLanguage()): string {
   if (err instanceof ApiError) {
     if (err.fieldErrors && Object.keys(err.fieldErrors).length > 0) {
-      const firstMsg = Object.values(err.fieldErrors)[0];
-      return firstMsg || err.message;
+      for (const hiddenField of HIDDEN_VALIDATION_FIELDS) {
+        if (err.fieldErrors[hiddenField]) {
+          return err.fieldErrors[hiddenField];
+        }
+      }
+      return err.message || Object.values(err.fieldErrors)[0];
     }
     return err.message;
   }
-  return 'Không thể kết nối tới máy chủ. Vui lòng kiểm tra kết nối mạng và thử lại.';
+  return translateForLanguage(lang, 'api.networkError');
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const { lang, t } = useI18n();
   const [deviceId, setDeviceId] = useState<string>(() => getOrCreateDeviceId());
-  const deviceName = getReadableDeviceName() || 'Không xác định';
+  const deviceName = getReadableDeviceName();
   const [loading, setLoading] = useState(false);
   const [initializing, setInitializing] = useState(true);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -125,6 +142,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [prefilledPhone, setPrefilledPhone] = useState('');
   const [activeTransferCode, setActiveTransferCode] = useState<DeviceTransferCode | null>(null);
   const [transferCodeRemainingSeconds, setTransferCodeRemainingSeconds] = useState(0);
+
+  const prevLangRef = useRef<Language>(lang);
+
+  useEffect(() => {
+    if (prevLangRef.current === lang) return;
+    prevLangRef.current = lang;
+    if (!tokens?.accessToken) return;
+    void fetchCurrentUser(tokens.accessToken, deviceId)
+      .then((me) => setSession((prev) => (prev ? { ...prev, ...me } : me)))
+      .catch(() => {
+        // Silent language sync; regular polling/refresh handles expiry
+      });
+  }, [deviceId, lang, tokens]);
 
   const clearAlerts = useCallback(() => {
     setErrorBanner(null);
@@ -162,10 +192,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (isSessionRevokedError(err)) {
         clearLocalSession();
       }
-      setErrorBanner(extractApiErrorMessage(err));
+      setErrorBanner(extractApiErrorMessage(err, lang));
       throw err;
     },
-    [clearLocalSession],
+    [clearLocalSession, lang],
   );
 
   useEffect(() => {
@@ -237,9 +267,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setDeviceId(nextId);
     setErrorBanner(null);
     setSuccessBanner(
-      `Đã giả lập thiết bị mới (${deviceName}). Lần đăng nhập tới hệ thống sẽ hỏi xác nhận đổi thiết bị và yêu cầu OTP.`,
+      t('layout.simulateDeviceSuccess', {
+        deviceName: deviceName || t('common.unknownDevice'),
+      }),
     );
-  }, [deviceName]);
+  }, [deviceName, t]);
 
   const login = useCallback(
     async (phoneNumber: string, password: string) => {
@@ -253,7 +285,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           phoneNumber: phoneNumber.trim(),
           password,
           deviceId,
-          deviceName: getReadableDeviceName(),
+          deviceName,
         });
 
         if (res.status === 'DEVICE_SWITCH_CONFIRMATION_REQUIRED' && res.deviceSwitch) {
@@ -277,7 +309,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLoading(false);
       }
     },
-    [clearAlerts, deviceId, handleError, persistAuthenticatedSession],
+    [clearAlerts, deviceId, deviceName, handleError, persistAuthenticatedSession],
   );
 
   const confirmPendingDeviceSwitch = useCallback(async () => {
@@ -318,9 +350,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setPendingDeviceSwitch(null);
       setLoading(false);
-      setSuccessBanner('Đã hủy đổi thiết bị. Thiết bị cũ vẫn được giữ nguyên liên kết.');
+      setSuccessBanner(t('confirmDeviceSwitch.cancelledBanner'));
     }
-  }, [clearAlerts, pendingDeviceSwitch]);
+  }, [clearAlerts, pendingDeviceSwitch, t]);
 
   const register = useCallback(
     async (payload: {
@@ -339,7 +371,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           password: payload.password,
           pinCode: payload.pinCode.trim(),
           deviceId,
-          deviceName: getReadableDeviceName(),
+          deviceName,
           accountNumber: payload.accountNumber?.trim() || undefined,
         });
 
@@ -352,7 +384,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         persistAuthenticatedSession(res);
-        setSuccessBanner('Tạo tài khoản Shanchi Bank thành công!');
+        setSuccessBanner(res.message || t('register.successFallback'));
         return res.status;
       } catch (err) {
         return handleError(err);
@@ -360,7 +392,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLoading(false);
       }
     },
-    [clearAlerts, deviceId, handleError, persistAuthenticatedSession],
+    [clearAlerts, deviceId, deviceName, handleError, persistAuthenticatedSession, t],
   );
 
   const verifyPendingOtp = useCallback(
@@ -388,11 +420,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setPendingOtp(null);
         persistAuthenticatedSession(res);
         if (completedMode === 'register') {
-          setSuccessBanner('Xác thực số điện thoại và tạo tài khoản Shanchi Bank thành công!');
+          setSuccessBanner(res.message || t('verifyOtp.registerSuccessFallback'));
         } else if (completedMode === 'device-switch') {
-          setSuccessBanner('Đã liên kết thiết bị mới và hủy liên kết thiết bị cũ thành công.');
+          setSuccessBanner(res.message || t('verifyOtp.switchSuccessFallback'));
         } else {
-          setSuccessBanner('Xác thực thiết bị thành công và đã gắn kết làm thiết bị tin cậy.');
+          setSuccessBanner(res.message || t('verifyOtp.deviceSuccessFallback'));
         }
         return res.status;
       } catch (err) {
@@ -407,7 +439,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLoading(false);
       }
     },
-    [clearAlerts, handleError, pendingOtp, persistAuthenticatedSession],
+    [clearAlerts, handleError, pendingOtp, persistAuthenticatedSession, t],
   );
 
   const verifyPendingDeviceTransfer = useCallback(
@@ -422,7 +454,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
         setPendingDeviceTransfer(null);
         persistAuthenticatedSession(res);
-        setSuccessBanner('Đã xác thực mã từ thiết bị cũ, hủy liên kết thiết bị cũ và đăng nhập thành công.');
+        setSuccessBanner(res.message || t('verifyDeviceTransfer.successFallback'));
       } catch (err) {
         if (
           err instanceof ApiError &&
@@ -435,7 +467,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLoading(false);
       }
     },
-    [clearAlerts, handleError, pendingDeviceTransfer, persistAuthenticatedSession],
+    [clearAlerts, handleError, pendingDeviceTransfer, persistAuthenticatedSession, t],
   );
 
   const cancelPendingDeviceTransfer = useCallback(async () => {
@@ -450,9 +482,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setPendingDeviceTransfer(null);
       setLoading(false);
-      setSuccessBanner('Đã hủy chuyển thiết bị. Thiết bị cũ vẫn giữ nguyên liên kết.');
+      setSuccessBanner(t('verifyDeviceTransfer.cancelledBanner'));
     }
-  }, [clearAlerts, pendingDeviceTransfer]);
+  }, [clearAlerts, pendingDeviceTransfer, t]);
 
   const resendPendingOtp = useCallback(async () => {
     if (!pendingOtp) return;
@@ -464,13 +496,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           ? await resendRegistrationOtp(pendingOtp.challenge.challengeId)
           : await resendLoginOtp(pendingOtp.challenge.challengeId);
       setPendingOtp((prev) => (prev ? { ...prev, challenge: { ...prev.challenge, ...next } } : null));
-      setSuccessBanner('Đã gửi lại mã OTP mới.');
+      setSuccessBanner(t('verifyOtp.resendSuccess'));
     } catch (err) {
       handleError(err);
     } finally {
       setLoading(false);
     }
-  }, [clearAlerts, handleError, pendingOtp]);
+  }, [clearAlerts, handleError, pendingOtp, t]);
 
   const clearPendingOtp = useCallback(() => {
     setPendingOtp(null);
@@ -500,21 +532,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearAlerts();
       setLoading(true);
       try {
-        await confirmPasswordReset({
+        const res = await confirmPasswordReset({
           challengeId: resetChallenge.challengeId,
           otp: otp.trim(),
           newPassword,
         });
         setPrefilledPhone(resetPhone);
         setResetChallenge(null);
-        setSuccessBanner('Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới.');
+        setSuccessBanner(res.message || t('resetPassword.successFallback'));
       } catch (err) {
         handleError(err);
       } finally {
         setLoading(false);
       }
     },
-    [clearAlerts, handleError, resetChallenge, resetPhone],
+    [clearAlerts, handleError, resetChallenge, resetPhone, t],
   );
 
   const refreshTokens = useCallback(async () => {
@@ -524,13 +556,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const refreshed = await refreshSession(tokens.refreshToken, deviceId);
       persistAuthenticatedSession(refreshed);
-      setSuccessBanner('Đã làm mới phiên đăng nhập thành công.');
+      setSuccessBanner(refreshed.message || t('session.refreshedFallback'));
     } catch (err) {
       handleError(err);
     } finally {
       setLoading(false);
     }
-  }, [clearAlerts, deviceId, handleError, persistAuthenticatedSession, tokens]);
+  }, [clearAlerts, deviceId, handleError, persistAuthenticatedSession, t, tokens]);
 
   const checkMe = useCallback(async () => {
     if (!tokens?.accessToken) return;
@@ -539,13 +571,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const me = await fetchCurrentUser(tokens.accessToken, deviceId);
       setSession((prev) => (prev ? { ...prev, ...me } : me));
-      setSuccessBanner('Đã cập nhật trạng thái tài khoản và thiết bị mới nhất.');
+      setSuccessBanner(t('security.checkMeSuccess'));
     } catch (err) {
       handleError(err);
     } finally {
       setLoading(false);
     }
-  }, [clearAlerts, deviceId, handleError, tokens]);
+  }, [clearAlerts, deviceId, handleError, t, tokens]);
 
   const refreshMeSilently = useCallback(async () => {
     if (!tokens?.accessToken) return;
@@ -574,7 +606,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const res = await generateDeviceTransferCode(tokens.accessToken, deviceId, pinCode);
         setActiveTransferCode(res);
         if (!options?.silentAlerts) {
-          setSuccessBanner('Đã tạo mã chuyển giao thiết bị mới. Vui lòng nhập mã này sang thiết bị mới.');
+          setSuccessBanner(t('transferDialog.generateSuccess'));
         }
         return res;
       } catch (err) {
@@ -590,7 +622,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLoading(false);
       }
     },
-    [clearAlerts, clearLocalSession, deviceId, handleError, tokens],
+    [clearAlerts, clearLocalSession, deviceId, handleError, t, tokens],
   );
 
   const revokeDevice = useCallback(
@@ -599,32 +631,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearAlerts();
       setLoading(true);
       try {
-        await revokeTrustedDevice(tokens.accessToken, targetId, deviceId);
+        const res = await revokeTrustedDevice(tokens.accessToken, targetId, deviceId);
         const me = await fetchCurrentUser(tokens.accessToken, deviceId);
         setSession((prev) => (prev ? { ...prev, ...me } : me));
-        setSuccessBanner('Đã thu hồi quyền tin cậy của thiết bị.');
+        setSuccessBanner(res.message || t('security.revokeSuccessFallback'));
       } catch (err) {
         handleError(err);
       } finally {
         setLoading(false);
       }
     },
-    [clearAlerts, deviceId, handleError, tokens],
+    [clearAlerts, deviceId, handleError, t, tokens],
   );
 
   const logout = useCallback(async () => {
     clearAlerts();
     setLoading(true);
+    let logoutMessage = '';
     try {
       if (tokens?.refreshToken) {
-        await logoutSession(tokens.refreshToken);
+        const res = await logoutSession(tokens.refreshToken);
+        logoutMessage = res.message;
       }
     } finally {
       clearLocalSession();
       setLoading(false);
-      setSuccessBanner('Đã đăng xuất tài khoản thành công.');
+      setSuccessBanner(logoutMessage || t('session.loggedOutFallback'));
     }
-  }, [clearAlerts, clearLocalSession, tokens]);
+  }, [clearAlerts, clearLocalSession, t, tokens]);
 
   return (
     <AuthContext.Provider

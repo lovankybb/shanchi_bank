@@ -5,11 +5,17 @@ import { TextFormField, VN_PHONE_REGEX } from '../components/FormField';
 import { PasswordField } from '../components/PasswordField';
 import { Button, CenteredActionLink } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
+import { useFormServerErrors } from '../hooks/useFormServerErrors';
+import { useDocumentTitle, useI18n } from '../i18n/I18nContext';
 import { attachAccessibleValidation, validateFormOrFocusFirst } from '../utils/formAria';
 
 export function LoginPage() {
   const navigate = useNavigate();
+  const { t } = useI18n();
+  useDocumentTitle(t('login.pageTitle'));
+
   const { login, loading, prefilledPhone, clearAlerts } = useAuth();
+  const { fieldErrors, applyApiError, clearFieldError, clearAllFieldErrors } = useFormServerErrors();
 
   const [phoneNumber, setPhoneNumber] = useState(prefilledPhone);
   const [password, setPassword] = useState('');
@@ -28,6 +34,7 @@ export function LoginPage() {
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    clearAllFieldErrors();
     if (!validateFormOrFocusFirst(e.currentTarget)) return;
 
     try {
@@ -40,21 +47,24 @@ export function LoginPage() {
       } else {
         navigate('/dashboard');
       }
-    } catch {
-      // Error banner is handled by AuthContext
+    } catch (err) {
+      applyApiError(err, formRef.current);
     }
   };
 
   return (
-    <AuthLayout kicker="Xin chào!" heading="SHANCHI">
+    <AuthLayout kicker={t('login.kicker')} heading={t('login.heading')}>
       <form ref={formRef} className="flex flex-col gap-5" method="POST" onSubmit={handleSubmit} noValidate>
         <TextFormField
           type="tel"
           id="login-phone"
           name="phoneNumber"
-          label="Số điện thoại"
+          label={t('login.phoneLabel')}
           value={phoneNumber}
-          onChange={(e) => setPhoneNumber(e.target.value)}
+          onChange={(e) => {
+            setPhoneNumber(e.target.value);
+            clearFieldError('phoneNumber');
+          }}
           autoComplete="username"
           inputMode="tel"
           spellCheck={false}
@@ -63,32 +73,39 @@ export function LoginPage() {
           enterKeyHint="next"
           pattern={VN_PHONE_REGEX}
           errorId="login-phone-error"
-          errorText="Nhập số điện thoại Việt Nam hợp lệ (vd: 0912345678)."
+          errorText={t('validation.phoneInvalid')}
+          serverError={fieldErrors.phoneNumber}
+          serverFieldName="phoneNumber"
           required
         />
 
         <PasswordField
           id="login-password"
           name="password"
-          label="Mật khẩu"
+          label={t('login.passwordLabel')}
           value={password}
-          onChange={setPassword}
+          onChange={(val) => {
+            setPassword(val);
+            clearFieldError('password');
+          }}
           autoComplete="current-password"
           enterKeyHint="done"
           errorId="login-password-error"
-          errorText="Vui lòng nhập mật khẩu."
+          errorText={t('validation.passwordRequired')}
+          serverError={fieldErrors.password}
+          serverFieldName="password"
         />
 
         <CenteredActionLink to="/forgot-password" onClick={clearAlerts}>
-          Forgot Password
+          {t('login.forgotPassword')}
         </CenteredActionLink>
 
         <Button type="submit" variant="primary" disabled={loading}>
-          {loading ? 'Đang đăng nhập...' : 'Log in'}
+          {loading ? t('login.submitting') : t('login.submit')}
         </Button>
 
-        <CenteredActionLink to="/register" uppercase onClick={clearAlerts}>
-          SIGN UP
+        <CenteredActionLink to="/register" onClick={clearAlerts}>
+          {t('login.signUpPrompt')}
         </CenteredActionLink>
       </form>
     </AuthLayout>

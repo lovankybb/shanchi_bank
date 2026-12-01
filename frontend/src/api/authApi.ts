@@ -1,3 +1,5 @@
+import { translateForLanguage } from '../i18n/I18nContext';
+import { getStoredLanguage } from '../i18n/types';
 import type {
   ApiErrorPayload,
   AuthResponse,
@@ -21,24 +23,35 @@ export class ApiError extends Error {
   }
 }
 
+function parseJsonSafe(text: string): unknown {
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const lang = getStoredLanguage();
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
+      'Accept-Language': lang,
       ...(options.headers || {}),
     },
   });
 
   const text = await response.text();
-  const payload = text ? JSON.parse(text) : null;
+  const payload = parseJsonSafe(text);
 
   if (!response.ok) {
-    const err = (payload || {}) as ApiErrorPayload;
+    const err = (payload && typeof payload === 'object' ? payload : {}) as ApiErrorPayload;
     throw new ApiError(
       response.status,
       err.errorCode || 'REQUEST_FAILED',
-      err.message || `Yêu cầu thất bại (${response.status})`,
+      err.message || translateForLanguage(lang, 'api.requestFailed', { status: response.status }),
       err.fieldErrors,
     );
   }

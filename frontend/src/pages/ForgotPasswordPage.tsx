@@ -4,11 +4,17 @@ import { AuthLayout } from '../components/AuthLayout';
 import { TextFormField, VN_PHONE_REGEX } from '../components/FormField';
 import { Button, CenteredActionLink } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
+import { useFormServerErrors } from '../hooks/useFormServerErrors';
+import { useDocumentTitle, useI18n } from '../i18n/I18nContext';
 import { attachAccessibleValidation, validateFormOrFocusFirst } from '../utils/formAria';
 
 export function ForgotPasswordPage() {
   const navigate = useNavigate();
+  const { t } = useI18n();
+  useDocumentTitle(t('forgotPassword.pageTitle'));
+
   const { forgotPassword, loading, clearAlerts } = useAuth();
+  const { fieldErrors, applyApiError, clearFieldError, clearAllFieldErrors } = useFormServerErrors();
   const [phoneNumber, setPhoneNumber] = useState('');
   const formRef = useRef<HTMLFormElement | null>(null);
 
@@ -19,42 +25,48 @@ export function ForgotPasswordPage() {
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    clearAllFieldErrors();
     if (!validateFormOrFocusFirst(e.currentTarget)) return;
 
     try {
       await forgotPassword(phoneNumber);
       navigate('/reset-password');
-    } catch {
-      // Error banner is handled by AuthContext
+    } catch (err) {
+      applyApiError(err, formRef.current);
     }
   };
 
   return (
-    <AuthLayout kicker="Recovery" heading="FORGOT PASSWORD">
+    <AuthLayout kicker={t('forgotPassword.kicker')} heading={t('forgotPassword.heading')}>
       <form ref={formRef} className="flex flex-col gap-5" method="POST" onSubmit={handleSubmit} noValidate>
         <TextFormField
           type="tel"
           id="forgot-phone"
           name="phoneNumber"
-          label="Số điện thoại đã đăng ký"
+          label={t('forgotPassword.phoneLabel')}
           value={phoneNumber}
-          onChange={(e) => setPhoneNumber(e.target.value)}
+          onChange={(e) => {
+            setPhoneNumber(e.target.value);
+            clearFieldError('phoneNumber');
+          }}
           autoComplete="username"
           inputMode="tel"
           spellCheck={false}
           enterKeyHint="done"
           pattern={VN_PHONE_REGEX}
           errorId="forgot-phone-error"
-          errorText="Nhập số điện thoại Việt Nam hợp lệ."
+          errorText={t('validation.phoneInvalid')}
+          serverError={fieldErrors.phoneNumber}
+          serverFieldName="phoneNumber"
           required
         />
 
         <Button type="submit" variant="primary" disabled={loading}>
-          {loading ? 'Đang gửi OTP...' : 'Gửi mã OTP'}
+          {loading ? t('forgotPassword.submitting') : t('forgotPassword.submit')}
         </Button>
 
-        <CenteredActionLink to="/login" uppercase onClick={clearAlerts}>
-          QUAY LẠI ĐĂNG NHẬP
+        <CenteredActionLink to="/login" onClick={clearAlerts}>
+          {t('forgotPassword.backToLogin')}
         </CenteredActionLink>
       </form>
     </AuthLayout>

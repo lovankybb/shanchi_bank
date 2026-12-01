@@ -5,7 +5,7 @@ import com.shanchibank.validation.ValidPhoneNumber;
 import jakarta.validation.constraints.NotBlank;
 
 public record ForgotPasswordRequest(
-        @NotBlank(message = "Số điện thoại không được để trống")
+        @NotBlank(message = "{validation.phoneNumber.required}")
         @ValidPhoneNumber
         String phoneNumber
 ) {

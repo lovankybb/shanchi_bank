@@ -11,6 +11,7 @@ import com.shanchibank.domain.enums.UserStatus;
 import com.shanchibank.dto.auth.*;
 import com.shanchibank.exception.ApiException;
 import com.shanchibank.exception.ErrorCode;
+import com.shanchibank.i18n.MessageResolver;
 import com.shanchibank.repository.AccountRepository;
 import com.shanchibank.repository.DeviceRepository;
 import com.shanchibank.repository.EkycProfileRepository;
@@ -38,7 +39,6 @@ import java.util.*;
 public class AuthService {
 
     private static final String KEYCLOAK_MANAGED_PLACEHOLDER = "[KEYCLOAK_MANAGED]";
-    private static final String UNKNOWN_DEVICE_NAME = "Không xác định";
     private static final Set<String> INTERNAL_IDENTITY_ROLES = Set.of("offline_access", "uma_authorization");
 
     private final UserRepository userRepository;
@@ -52,6 +52,7 @@ public class AuthService {
     private final JwtDecoder jwtDecoder;
     private final TransactionTemplate transactionTemplate;
     private final AppProperties appProperties;
+    private final MessageResolver messageResolver;
 
     public AuthResponse register(RegisterRequest req) {
         String phone = req.phoneNumber();
@@ -78,7 +79,7 @@ public class AuthService {
 
         return challengeResponse(
                 "REGISTER_OTP_REQUIRED",
-                "Vui lòng nhập mã OTP 6 chữ số để xác thực số điện thoại và hoàn tất đăng ký.",
+                messageResolver.get("response.auth.registerOtpRequired"),
                 challenge,
                 phone
         );
@@ -145,7 +146,7 @@ public class AuthService {
 
         return authenticatedResponse(
                 "REGISTERED",
-                "Xác thực số điện thoại và tạo tài khoản Shanchi Bank thành công",
+                messageResolver.get("response.auth.registered"),
                 tokens,
                 savedUser,
                 roles,
@@ -220,7 +221,7 @@ public class AuthService {
             });
             return authenticatedResponse(
                     "AUTHENTICATED",
-                    "Đăng nhập thành công",
+                    messageResolver.get("response.auth.authenticated"),
                     tokens,
                     user,
                     roles,
@@ -261,7 +262,7 @@ public class AuthService {
 
         return challengeResponse(
                 "DEVICE_VERIFICATION_REQUIRED",
-                "Tài khoản chưa có thiết bị tin cậy. Vui lòng nhập mã OTP 6 chữ số để liên kết thiết bị này.",
+                messageResolver.get("response.auth.deviceVerificationRequired"),
                 challenge,
                 phone
         );
@@ -290,7 +291,7 @@ public class AuthService {
 
         return challengeResponse(
                 "DEVICE_VERIFICATION_REQUIRED",
-                "Bước 1/2: Vui lòng nhập mã OTP 6 chữ số gửi về số điện thoại để tiếp tục chuyển sang thiết bị mới.",
+                messageResolver.get("response.auth.deviceSwitchOtpStep1"),
                 challenge,
                 pending.phoneNumber()
         );
@@ -315,7 +316,7 @@ public class AuthService {
             UserEntity user = userRepository.findById(challenge.userId())
                     .orElseThrow(() -> {
                         keycloakAuthClient.logoutQuietly(challenge.refreshToken());
-                        return new ApiException(ErrorCode.USER_NOT_FOUND, "Không tìm thấy người dùng");
+                        return new ApiException(ErrorCode.USER_NOT_FOUND);
                     });
             if (user.getStatus() == UserStatus.BLOCKED) {
                 keycloakAuthClient.logoutQuietly(challenge.refreshToken());
@@ -326,7 +327,7 @@ public class AuthService {
                     .stream()
                     .findFirst()
                     .map(d -> resolveDisplayDeviceName(d.getDeviceName()))
-                    .orElse(UNKNOWN_DEVICE_NAME);
+                    .orElseGet(() -> messageResolver.get("device.name.unknown"));
 
             OtpChallengeService.CreatedDeviceTransferChallenge transferChallenge =
                     otpChallengeService.createDeviceTransferVerifyChallenge(
@@ -414,7 +415,7 @@ public class AuthService {
         try {
             txResult = transactionTemplate.execute(status -> {
                 UserEntity found = userRepository.findById(userId)
-                        .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND, "Không tìm thấy người dùng"));
+                        .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND));
                 if (found.getStatus() == UserStatus.BLOCKED) {
                     throw new ApiException(ErrorCode.ACCOUNT_BLOCKED);
                 }
@@ -453,8 +454,8 @@ public class AuthService {
         otpChallengeService.markSessionsRevoked(revokedSids, revokeTtl);
 
         String message = txResult.switchedFromOldDevice()
-                ? "Đã liên kết thiết bị mới, hủy liên kết thiết bị cũ và đăng nhập thành công"
-                : "Xác thực thiết bị tin cậy và đăng nhập thành công";
+                ? messageResolver.get("response.auth.deviceSwitchedAndAuthenticated")
+                : messageResolver.get("response.auth.deviceVerifiedAndAuthenticated");
 
         return authenticatedResponse(
                 "AUTHENTICATED",
@@ -508,7 +509,7 @@ public class AuthService {
 
         return authenticatedResponse(
                 "REFRESHED",
-                "Làm mới phiên đăng nhập thành công",
+                messageResolver.get("response.auth.refreshed"),
                 tokens,
                 user,
                 roles,
@@ -523,9 +524,9 @@ public class AuthService {
     public ChallengeDto forgotPassword(ForgotPasswordRequest req) {
         String phone = req.phoneNumber();
         KeycloakUserRepresentation kcUser = keycloakAdminClient.findUserByUsername(phone)
-                .orElseThrow(() -> new ApiException(
+                .orElseThrow(() -> ApiException.of(
                         ErrorCode.USER_NOT_FOUND,
-                        "Số điện thoại chưa được đăng ký trên hệ thống"
+                        "error.auth.phone_not_registered"
                 ));
 
         OtpChallengeService.CreatedChallenge challenge = otpChallengeService.createPasswordResetChallenge(
@@ -610,9 +611,9 @@ public class AuthService {
     private void assertSessionAndDeviceActive(Jwt jwt, UserEntity user, String currentDeviceId) {
         String sid = extractSessionId(jwt);
         if (otpChallengeService.isSessionRevoked(sid)) {
-            throw new ApiException(
+            throw ApiException.of(
                     ErrorCode.DEVICE_NOT_TRUSTED,
-                    "Phiên đăng nhập trên thiết bị này đã bị hủy do tài khoản đã chuyển sang thiết bị khác."
+                    "error.device.session_transferred"
             );
         }
         if (currentDeviceId != null && !currentDeviceId.isBlank()
@@ -806,7 +807,7 @@ public class AuthService {
     ) {
         return new AuthResponse(
                 "DEVICE_SWITCH_CONFIRMATION_REQUIRED",
-                "Tài khoản đang được liên kết với một thiết bị khác. Bạn có muốn chuyển sang thiết bị mới và hủy liên kết thiết bị cũ không?",
+                messageResolver.get("response.auth.deviceSwitchConfirmPrompt"),
                 null,
                 null,
                 null,
@@ -838,7 +839,7 @@ public class AuthService {
     ) {
         return new AuthResponse(
                 "DEVICE_TRANSFER_CODE_REQUIRED",
-                "Bước 2/2: Vui lòng lấy mã xác thực từ thiết bị cũ để hoàn tất chuyển đổi thiết bị.",
+                messageResolver.get("response.auth.deviceTransferStep2"),
                 null,
                 null,
                 null,
@@ -905,7 +906,7 @@ public class AuthService {
 
     private String resolveDisplayDeviceName(String deviceName) {
         if (deviceName == null || deviceName.isBlank()) {
-            return UNKNOWN_DEVICE_NAME;
+            return messageResolver.get("device.name.unknown");
         }
         return deviceName.trim();
     }

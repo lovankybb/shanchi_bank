@@ -286,7 +286,7 @@ public class OtpChallengeService {
                 challengeId,
                 RegisterVerifyChallenge.class,
                 (existing, newOtpHash) -> existing.withNewOtp(newOtpHash),
-                "Phiên đăng ký đã hết hạn. Vui lòng điền lại thông tin đăng ký."
+                "error.challenge.register_resend_expired"
         );
     }
 
@@ -298,8 +298,8 @@ public class OtpChallengeService {
                 RegisterVerifyChallenge.class,
                 RegisterVerifyChallenge::withAttempts,
                 null,
-                "Mã OTP đăng ký đã hết hạn hoặc không tồn tại. Vui lòng đăng ký lại.",
-                "Bạn đã nhập sai OTP quá số lần cho phép. Vui lòng đăng ký lại."
+                "error.challenge.register_expired",
+                "error.challenge.register_max_attempts"
         );
     }
 
@@ -333,9 +333,9 @@ public class OtpChallengeService {
 
     public DeviceSwitchPending consumeDeviceSwitchPending(String confirmationId) {
         return popDeviceSwitchPending(confirmationId)
-                .orElseThrow(() -> new ApiException(
+                .orElseThrow(() -> ApiException.of(
                         ErrorCode.CHALLENGE_EXPIRED,
-                        "Phiên xác nhận đổi thiết bị đã hết hạn hoặc không tồn tại. Vui lòng đăng nhập lại."
+                        "error.challenge.device_switch_confirm_expired"
                 ));
     }
 
@@ -428,9 +428,9 @@ public class OtpChallengeService {
     ) {
         String verifyKey = DEVICE_TRANSFER_VERIFY_PREFIX + transferChallengeId;
         DeviceTransferVerifyChallenge verifyChallenge = readJson(verifyKey, DeviceTransferVerifyChallenge.class)
-                .orElseThrow(() -> new ApiException(
+                .orElseThrow(() -> ApiException.of(
                         ErrorCode.CHALLENGE_EXPIRED,
-                        "Phiên chuyển đổi thiết bị đã hết hạn hoặc không tồn tại. Vui lòng đăng nhập lại."
+                        "error.challenge.device_transfer_expired"
                 ));
 
         String codeKey = DEVICE_TRANSFER_CODE_PREFIX + verifyChallenge.userId();
@@ -451,16 +451,17 @@ public class OtpChallengeService {
             long remainingTtl = remainingTtlOrDefault(verifyKey);
             saveJson(verifyKey, verifyChallenge.withAttempts(nextAttempts), remainingTtl);
             int remaining = maxAttempts - nextAttempts;
-            throw new ApiException(
+            throw ApiException.of(
                     ErrorCode.INVALID_TRANSFER_CODE,
-                    "Mã xác thực từ thiết bị cũ không chính xác. Còn " + remaining + " lần thử."
+                    "error.transfer_code.invalid_remaining",
+                    remaining
             );
         }
 
         if (!Boolean.TRUE.equals(redisTemplate.delete(verifyKey))) {
-            throw new ApiException(
+            throw ApiException.of(
                     ErrorCode.CHALLENGE_EXPIRED,
-                    "Phiên chuyển đổi thiết bị đã hết hạn hoặc đã được xử lý. Vui lòng đăng nhập lại."
+                    "error.challenge.device_transfer_consumed"
             );
         }
         redisTemplate.delete(codeKey);
@@ -481,9 +482,9 @@ public class OtpChallengeService {
         if (onAbortRefreshToken != null) {
             onAbortRefreshToken.accept(verifyChallenge.refreshToken());
         }
-        return new ApiException(
+        return ApiException.of(
                 ErrorCode.OTP_MAX_ATTEMPTS,
-                "Bạn đã nhập sai mã xác thực từ thiết bị cũ quá số lần cho phép. Vui lòng đăng nhập lại."
+                "error.challenge.device_transfer_max_attempts"
         );
     }
 
@@ -568,7 +569,7 @@ public class OtpChallengeService {
                 challengeId,
                 DeviceVerifyChallenge.class,
                 (existing, newOtpHash) -> existing.withNewOtp(newOtpHash),
-                "Phiên xác thực đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
+                "error.challenge.device_resend_expired"
         );
     }
 
@@ -588,8 +589,8 @@ public class OtpChallengeService {
                         onRevokeRefreshToken.accept(c.refreshToken());
                     }
                 },
-                "Mã OTP đã hết hạn hoặc không tồn tại. Vui lòng đăng nhập lại.",
-                "Bạn đã nhập sai OTP quá số lần cho phép. Vui lòng đăng nhập lại."
+                "error.challenge.device_verify_expired",
+                "error.challenge.device_verify_max_attempts"
         );
     }
 
@@ -610,8 +611,8 @@ public class OtpChallengeService {
                 PasswordResetChallenge.class,
                 PasswordResetChallenge::withAttempts,
                 null,
-                "Mã OTP đặt lại mật khẩu đã hết hạn hoặc không hợp lệ.",
-                "Bạn đã nhập sai OTP quá số lần cho phép. Vui lòng yêu cầu mã mới."
+                "error.challenge.password_reset_expired",
+                "error.challenge.password_reset_max_attempts"
         );
     }
 
@@ -638,11 +639,11 @@ public class OtpChallengeService {
             String challengeId,
             Class<T> type,
             java.util.function.BiFunction<T, String, T> updater,
-            String expiredMessage
+            String expiredMessageKey
     ) {
         String key = prefix + challengeId;
         T existing = readJson(key, type)
-                .orElseThrow(() -> new ApiException(ErrorCode.CHALLENGE_EXPIRED, expiredMessage));
+                .orElseThrow(() -> ApiException.of(ErrorCode.CHALLENGE_EXPIRED, expiredMessageKey));
 
         assertAndIncrementOtpRate(existing.phoneNumber());
         String rawOtp = generateSixDigitOtp();
@@ -660,12 +661,12 @@ public class OtpChallengeService {
             Class<T> type,
             java.util.function.BiFunction<T, Integer, T> attemptsUpdater,
             Consumer<T> onMaxAttempts,
-            String expiredMessage,
-            String maxAttemptsMessage
+            String expiredMessageKey,
+            String maxAttemptsMessageKey
     ) {
         String key = prefix + challengeId;
         T challenge = readJson(key, type)
-                .orElseThrow(() -> new ApiException(ErrorCode.CHALLENGE_EXPIRED, expiredMessage));
+                .orElseThrow(() -> ApiException.of(ErrorCode.CHALLENGE_EXPIRED, expiredMessageKey));
 
         int nextAttempts = challenge.attempts() + 1;
         int maxAttempts = appProperties.getOtp().getMaxVerifyAttempts();
@@ -674,7 +675,7 @@ public class OtpChallengeService {
             if (onMaxAttempts != null) {
                 onMaxAttempts.accept(challenge);
             }
-            throw new ApiException(ErrorCode.OTP_MAX_ATTEMPTS, maxAttemptsMessage);
+            throw ApiException.of(ErrorCode.OTP_MAX_ATTEMPTS, maxAttemptsMessageKey);
         }
 
         if (!passwordEncoder.matches(rawOtp, challenge.otpHash())) {
@@ -683,14 +684,15 @@ public class OtpChallengeService {
                 if (onMaxAttempts != null) {
                     onMaxAttempts.accept(challenge);
                 }
-                throw new ApiException(ErrorCode.OTP_MAX_ATTEMPTS, maxAttemptsMessage);
+                throw ApiException.of(ErrorCode.OTP_MAX_ATTEMPTS, maxAttemptsMessageKey);
             }
             long remainingTtl = remainingTtlOrDefault(key);
             saveJson(key, attemptsUpdater.apply(challenge, nextAttempts), remainingTtl);
             int remaining = maxAttempts - nextAttempts;
-            throw new ApiException(
+            throw ApiException.of(
                     ErrorCode.INVALID_OTP,
-                    "Mã OTP không chính xác. Còn " + remaining + " lần thử."
+                    "error.otp.invalid_remaining",
+                    remaining
             );
         }
 
@@ -713,9 +715,10 @@ public class OtpChallengeService {
             redisTemplate.expire(key, Duration.ofHours(1));
         }
         if (count != null && count > appProperties.getOtp().getHourlyRateLimit()) {
-            throw new ApiException(
+            throw ApiException.of(
                     ErrorCode.OTP_RATE_LIMIT_EXCEEDED,
-                    "Bạn đã yêu cầu OTP quá " + appProperties.getOtp().getHourlyRateLimit() + " lần trong 1 giờ. Vui lòng thử lại sau."
+                    "error.otp.rate_limit_exceeded",
+                    appProperties.getOtp().getHourlyRateLimit()
             );
         }
     }

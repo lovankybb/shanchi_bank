@@ -6,18 +6,18 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 public record LoginRequest(
-        @NotBlank(message = "Số điện thoại không được để trống")
+        @NotBlank(message = "{validation.phoneNumber.required}")
         @ValidPhoneNumber
         String phoneNumber,
 
-        @NotBlank(message = "Mật khẩu không được để trống")
+        @NotBlank(message = "{validation.password.required}")
         String password,
 
-        @NotBlank(message = "Thiếu thông tin định danh thiết bị")
-        @Size(min = 4, max = 100, message = "Mã định danh thiết bị phải từ 4 đến 100 ký tự")
+        @NotBlank(message = "{validation.deviceId.required}")
+        @Size(min = 4, max = 100, message = "{validation.deviceId.size}")
         String deviceId,
 
-        @Size(max = 100, message = "Tên thiết bị tối đa 100 ký tự")
+        @Size(max = 100, message = "{validation.deviceName.size}")
         String deviceName
 ) {
     public LoginRequest {

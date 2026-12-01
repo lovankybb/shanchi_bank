@@ -1,6 +1,7 @@
 package com.shanchibank.controller;
 
 import com.shanchibank.dto.auth.*;
+import com.shanchibank.i18n.MessageResolver;
 import com.shanchibank.service.auth.AuthService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -18,6 +19,7 @@ import java.util.Map;
 public class AuthController {
 
     private final AuthService authService;
+    private final MessageResolver messageResolver;
 
     @PostMapping("/register")
     public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request) {
@@ -56,7 +58,7 @@ public class AuthController {
     @PostMapping({"/login/device-switch/cancel", "/device/switch/cancel"})
     public ResponseEntity<Map<String, String>> cancelDeviceSwitch(@Valid @RequestBody DeviceSwitchConfirmationRequest request) {
         authService.cancelDeviceSwitch(request);
-        return ResponseEntity.ok(Map.of("message", "Đã hủy chuyển đổi thiết bị"));
+        return ResponseEntity.ok(Map.of("message", messageResolver.get("response.deviceSwitch.cancelled")));
     }
 
     @PostMapping({"/login/verify", "/device/verify"})
@@ -76,7 +78,7 @@ public class AuthController {
     @PostMapping({"/login/device-switch/cancel-transfer", "/device/switch/cancel-transfer"})
     public ResponseEntity<Map<String, String>> cancelDeviceTransfer(@Valid @RequestBody CancelDeviceTransferRequest request) {
         authService.cancelDeviceTransfer(request);
-        return ResponseEntity.ok(Map.of("message", "Đã hủy phiên chuyển đổi thiết bị"));
+        return ResponseEntity.ok(Map.of("message", messageResolver.get("response.deviceTransfer.cancelled")));
     }
 
     @PostMapping({"/login/resend", "/device/resend"})
@@ -95,7 +97,7 @@ public class AuthController {
     @PostMapping("/logout")
     public ResponseEntity<Map<String, String>> logout(@Valid @RequestBody LogoutRequest request) {
         authService.logout(request);
-        return ResponseEntity.ok(Map.of("message", "Đăng xuất thành công"));
+        return ResponseEntity.ok(Map.of("message", messageResolver.get("response.auth.loggedOut")));
     }
 
     @PostMapping("/forgot-password")
@@ -106,7 +108,7 @@ public class AuthController {
     @PostMapping("/reset-password")
     public ResponseEntity<Map<String, String>> resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
         authService.resetPassword(request);
-        return ResponseEntity.ok(Map.of("message", "Đặt lại mật khẩu thành công"));
+        return ResponseEntity.ok(Map.of("message", messageResolver.get("response.auth.passwordResetSuccess")));
     }
 
     @GetMapping("/me")

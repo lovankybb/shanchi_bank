@@ -1,14 +1,14 @@
 package com.shanchibank.dto.auth;
 
+import com.shanchibank.validation.ValidDigitsCode;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Pattern;
 
 public record VerifyDeviceTransferRequest(
-        @NotBlank(message = "Thiếu mã phiên chuyển đổi thiết bị")
+        @NotBlank(message = "{validation.transferChallengeId.required}")
         String transferChallengeId,
 
-        @NotBlank(message = "Mã xác thực từ thiết bị cũ không được để trống")
-        @Pattern(regexp = "^\\d{6}$", message = "Mã xác thực phải gồm đúng 6 chữ số")
+        @NotBlank(message = "{validation.transferCode.required}")
+        @ValidDigitsCode(message = "{validation.transferCode.format}")
         String transferCode
 ) {
 }

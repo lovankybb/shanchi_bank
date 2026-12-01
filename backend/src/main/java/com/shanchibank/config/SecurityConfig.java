@@ -131,7 +131,7 @@ public class SecurityConfig {
         List<String> origins = appProperties.getCors().getAllowedOrigins();
         config.setAllowedOrigins(origins.isEmpty() ? List.of("http://localhost:3000") : origins);
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Device-Id", "X-Device-Name"));
+        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept-Language", "X-Device-Id", "X-Device-Name"));
         config.setAllowCredentials(true);
         config.setMaxAge(3600L);
 

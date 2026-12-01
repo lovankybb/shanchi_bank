@@ -15,7 +15,7 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 public @interface ValidPhoneNumber {
 
-    String message() default "Số điện thoại Việt Nam không hợp lệ (ví dụ: 0912345678 hoặc +84912345678)";
+    String message() default "{validation.phoneNumber.invalid}";
 
     Class<?>[] groups() default {};
 

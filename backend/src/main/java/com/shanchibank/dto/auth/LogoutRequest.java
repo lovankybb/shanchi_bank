@@ -3,7 +3,7 @@ package com.shanchibank.dto.auth;
 import jakarta.validation.constraints.NotBlank;
 
 public record LogoutRequest(
-        @NotBlank(message = "Thiếu thông tin phiên đăng nhập")
+        @NotBlank(message = "{validation.refreshToken.required}")
         String refreshToken
 ) {
 }

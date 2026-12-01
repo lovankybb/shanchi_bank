@@ -3,6 +3,7 @@ package com.shanchibank.controller;
 import com.shanchibank.dto.auth.DeviceDto;
 import com.shanchibank.dto.auth.DeviceTransferCodeDto;
 import com.shanchibank.dto.auth.GenerateTransferCodeRequest;
+import com.shanchibank.i18n.MessageResolver;
 import com.shanchibank.service.auth.AuthService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +21,7 @@ import java.util.Map;
 public class DeviceController {
 
     private final AuthService authService;
+    private final MessageResolver messageResolver;
 
     @GetMapping
     public ResponseEntity<List<DeviceDto>> listDevices(
@@ -45,6 +47,6 @@ public class DeviceController {
             @PathVariable("deviceId") String targetDeviceRef
     ) {
         authService.revokeDevice(jwt, currentDeviceId, targetDeviceRef);
-        return ResponseEntity.ok(Map.of("message", "Đã thu hồi thiết bị tin cậy"));
+        return ResponseEntity.ok(Map.of("message", messageResolver.get("response.device.revoked")));
     }
 }

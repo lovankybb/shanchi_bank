@@ -4,6 +4,7 @@ out/
 dist/
 node_modules/
 *.log
+*.tsbuildinfo
 
 # Environment files
 .env*

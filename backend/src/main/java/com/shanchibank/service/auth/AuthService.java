@@ -39,6 +39,7 @@ public class AuthService {
 
     private static final String KEYCLOAK_MANAGED_PLACEHOLDER = "[KEYCLOAK_MANAGED]";
     private static final String UNKNOWN_DEVICE_NAME = "Không xác định";
+    private static final Set<String> INTERNAL_IDENTITY_ROLES = Set.of("offline_access", "uma_authorization");
 
     private final UserRepository userRepository;
     private final EkycProfileRepository ekycProfileRepository;
@@ -279,7 +280,8 @@ public class AuthService {
                     pending.deviceId(),
                     pending.deviceName(),
                     pending.refreshToken(),
-                    "DEVICE_SWITCH"
+                    "DEVICE_SWITCH",
+                    true
             );
         } catch (RuntimeException ex) {
             keycloakAuthClient.logoutQuietly(pending.refreshToken());
@@ -288,7 +290,7 @@ public class AuthService {
 
         return challengeResponse(
                 "DEVICE_VERIFICATION_REQUIRED",
-                "Vui lòng nhập mã OTP 6 chữ số để xác nhận đổi sang thiết bị mới và hủy liên kết thiết bị cũ.",
+                "Bước 1/2: Vui lòng nhập mã OTP 6 chữ số gửi về số điện thoại để tiếp tục chuyển sang thiết bị mới.",
                 challenge,
                 pending.phoneNumber()
         );
@@ -309,7 +311,101 @@ public class AuthService {
                 keycloakAuthClient::logoutQuietly
         );
 
-        KeycloakTokenResponse tokens = keycloakAuthClient.refreshToken(challenge.refreshToken());
+        if (challenge.requiresOldDeviceCode()) {
+            UserEntity user = userRepository.findById(challenge.userId())
+                    .orElseThrow(() -> {
+                        keycloakAuthClient.logoutQuietly(challenge.refreshToken());
+                        return new ApiException(ErrorCode.USER_NOT_FOUND, "Không tìm thấy người dùng");
+                    });
+            if (user.getStatus() == UserStatus.BLOCKED) {
+                keycloakAuthClient.logoutQuietly(challenge.refreshToken());
+                throw new ApiException(ErrorCode.ACCOUNT_BLOCKED);
+            }
+            String currentDeviceName = deviceRepository
+                    .findAllByUserIdAndTrustedTrueOrderByLastSignedInAtDesc(user.getId())
+                    .stream()
+                    .findFirst()
+                    .map(d -> resolveDisplayDeviceName(d.getDeviceName()))
+                    .orElse(UNKNOWN_DEVICE_NAME);
+
+            OtpChallengeService.CreatedDeviceTransferChallenge transferChallenge =
+                    otpChallengeService.createDeviceTransferVerifyChallenge(
+                            challenge.userId(),
+                            challenge.keycloakId(),
+                            challenge.phoneNumber(),
+                            challenge.deviceId(),
+                            challenge.deviceName(),
+                            challenge.refreshToken(),
+                            currentDeviceName
+                    );
+            return deviceTransferChallengeResponse(transferChallenge);
+        }
+
+        return completeDeviceBindingAndRevokeOthers(
+                challenge.userId(),
+                challenge.keycloakId(),
+                challenge.deviceId(),
+                challenge.deviceName(),
+                challenge.refreshToken()
+        );
+    }
+
+    public AuthResponse verifyDeviceTransferCode(VerifyDeviceTransferRequest req) {
+        OtpChallengeService.DeviceTransferVerifyChallenge pending =
+                otpChallengeService.verifyOldDeviceTransferCode(
+                        req.transferChallengeId().trim(),
+                        req.transferCode().trim(),
+                        keycloakAuthClient::logoutQuietly
+                );
+        return completeDeviceBindingAndRevokeOthers(
+                pending.userId(),
+                pending.keycloakId(),
+                pending.deviceId(),
+                pending.deviceName(),
+                pending.refreshToken()
+        );
+    }
+
+    public void cancelDeviceTransfer(CancelDeviceTransferRequest req) {
+        otpChallengeService.cancelDeviceTransferVerifyQuietly(req.transferChallengeId().trim())
+                .ifPresent(pending -> keycloakAuthClient.logoutQuietly(pending.refreshToken()));
+    }
+
+    public DeviceTransferCodeDto generateTransferCodeOnTrustedDevice(
+            Jwt jwt,
+            String currentDeviceId,
+            GenerateTransferCodeRequest req
+    ) {
+        UserEntity user = resolveUserFromJwt(jwt);
+        if (user.getStatus() == UserStatus.BLOCKED) {
+            throw new ApiException(ErrorCode.ACCOUNT_BLOCKED);
+        }
+        if (currentDeviceId == null || currentDeviceId.isBlank()) {
+            throw new ApiException(ErrorCode.DEVICE_NOT_TRUSTED);
+        }
+        String normalizedDeviceId = currentDeviceId.trim();
+        assertSessionAndDeviceActive(jwt, user, normalizedDeviceId);
+
+        otpChallengeService.assertPinNotLocked(user.getId());
+        if (!passwordEncoder.matches(req.pinCode().trim(), user.getPinCodeHash())) {
+            otpChallengeService.recordPinFailure(user.getId());
+            throw new ApiException(ErrorCode.INVALID_PIN_CODE);
+        }
+        otpChallengeService.clearPinFailures(user.getId());
+
+        OtpChallengeService.CreatedOldDeviceTransferCode created =
+                otpChallengeService.createOldDeviceTransferCode(user.getId(), normalizedDeviceId);
+        return new DeviceTransferCodeDto(created.rawCode(), created.expiresInSeconds(), created.expiresAt());
+    }
+
+    private AuthResponse completeDeviceBindingAndRevokeOthers(
+            UUID userId,
+            UUID keycloakId,
+            String deviceId,
+            String deviceName,
+            String refreshToken
+    ) {
+        KeycloakTokenResponse tokens = keycloakAuthClient.refreshToken(refreshToken);
         Jwt jwt = jwtDecoder.decode(tokens.accessToken());
         List<String> roles = extractRoles(jwt);
         String newSid = extractSessionId(jwt);
@@ -317,7 +413,7 @@ public class AuthService {
         VerifyDeviceTxResult txResult;
         try {
             txResult = transactionTemplate.execute(status -> {
-                UserEntity found = userRepository.findById(challenge.userId())
+                UserEntity found = userRepository.findById(userId)
                         .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND, "Không tìm thấy người dùng"));
                 if (found.getStatus() == UserStatus.BLOCKED) {
                     throw new ApiException(ErrorCode.ACCOUNT_BLOCKED);
@@ -326,7 +422,7 @@ public class AuthService {
                 List<DeviceEntity> activeTrusted = deviceRepository
                         .findAllByUserIdAndTrustedTrueOrderByLastSignedInAtDesc(found.getId());
                 List<DeviceEntity> toUnlink = activeTrusted.stream()
-                        .filter(d -> !d.getDeviceId().equals(challenge.deviceId()))
+                        .filter(d -> !d.getDeviceId().equals(deviceId))
                         .toList();
                 if (!toUnlink.isEmpty()) {
                     toUnlink.forEach(d -> d.setTrusted(false));
@@ -334,14 +430,14 @@ public class AuthService {
                     deviceRepository.flush();
                 }
 
-                DeviceEntity device = deviceRepository.findByUserIdAndDeviceId(found.getId(), challenge.deviceId())
+                DeviceEntity device = deviceRepository.findByUserIdAndDeviceId(found.getId(), deviceId)
                         .orElseGet(() -> DeviceEntity.builder()
                                 .user(found)
-                                .deviceId(challenge.deviceId())
+                                .deviceId(deviceId)
                                 .build());
                 device.setTrusted(true);
-                if (challenge.deviceName() != null) {
-                    device.setDeviceName(challenge.deviceName());
+                if (deviceName != null) {
+                    device.setDeviceName(deviceName);
                 }
                 device.setLastSignedInAt(Instant.now());
                 deviceRepository.save(device);
@@ -352,7 +448,7 @@ public class AuthService {
             throw ex;
         }
 
-        List<String> revokedSids = keycloakAdminClient.revokeOtherUserSessionsQuietly(challenge.keycloakId(), newSid);
+        List<String> revokedSids = keycloakAdminClient.revokeOtherUserSessionsQuietly(keycloakId, newSid);
         long revokeTtl = tokens.expiresIn() != null ? Math.max(tokens.expiresIn(), 900L) : 900L;
         otpChallengeService.markSessionsRevoked(revokedSids, revokeTtl);
 
@@ -366,7 +462,7 @@ public class AuthService {
                 tokens,
                 txResult.user(),
                 roles,
-                challenge.deviceId()
+                deviceId
         );
     }
 
@@ -452,6 +548,13 @@ public class AuthService {
         UserEntity user = resolveUserFromJwt(jwt);
         assertSessionAndDeviceActive(jwt, user, currentDeviceId);
         List<String> roles = extractRoles(jwt);
+        PendingTransferNoticeDto pendingTransfer = otpChallengeService.getPendingTransferNotice(user.getId())
+                .map(n -> new PendingTransferNoticeDto(
+                        resolveDisplayDeviceName(n.newDeviceName()),
+                        n.requestedAt(),
+                        n.expiresInSeconds()
+                ))
+                .orElse(null);
         return new AuthResponse(
                 "AUTHENTICATED",
                 null,
@@ -464,7 +567,9 @@ public class AuthService {
                 loadAccounts(user.getId()),
                 loadDevices(user.getId(), currentDeviceId),
                 null,
-                null
+                null,
+                null,
+                pendingTransfer
         );
     }
 
@@ -619,6 +724,8 @@ public class AuthService {
                 loadAccounts(user.getId()),
                 loadDevices(user.getId(), currentDeviceId),
                 null,
+                null,
+                null,
                 null
         );
     }
@@ -686,6 +793,8 @@ public class AuthService {
                 null,
                 null,
                 toChallengeDto(challenge, phone),
+                null,
+                null,
                 null
         );
     }
@@ -718,7 +827,35 @@ public class AuthService {
                                 resolveDisplayDeviceName(newDeviceName),
                                 null
                         )
-                )
+                ),
+                null,
+                null
+        );
+    }
+
+    private AuthResponse deviceTransferChallengeResponse(
+            OtpChallengeService.CreatedDeviceTransferChallenge transferChallenge
+    ) {
+        return new AuthResponse(
+                "DEVICE_TRANSFER_CODE_REQUIRED",
+                "Bước 2/2: Vui lòng lấy mã xác thực từ thiết bị cũ để hoàn tất chuyển đổi thiết bị.",
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                new DeviceTransferChallengeDto(
+                        transferChallenge.transferChallengeId(),
+                        transferChallenge.expiresInSeconds(),
+                        resolveDisplayDeviceName(transferChallenge.currentDeviceName()),
+                        resolveDisplayDeviceName(transferChallenge.newDeviceName())
+                ),
+                null
         );
     }
 
@@ -747,8 +884,15 @@ public class AuthService {
         return rawRoles.stream()
                 .filter(String.class::isInstance)
                 .map(String.class::cast)
+                .filter(this::isUserFacingRole)
                 .sorted()
                 .toList();
+    }
+
+    private boolean isUserFacingRole(String role) {
+        return !role.isBlank()
+                && !INTERNAL_IDENTITY_ROLES.contains(role)
+                && !role.startsWith("default-roles-");
     }
 
     private String normalizeDeviceName(String deviceName) {

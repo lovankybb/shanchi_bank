@@ -75,10 +75,8 @@ public class KeycloakServiceAccountTokenProvider {
                     .body(KeycloakTokenResponse.class);
 
             if (response == null || response.accessToken() == null || response.accessToken().isBlank()) {
-                throw new ApiException(
-                        ErrorCode.KEYCLOAK_TOKEN_ERROR,
-                        "Không nhận được access token client_credentials từ Keycloak"
-                );
+                log.error("Keycloak client_credentials response did not include an access token");
+                throw new ApiException(ErrorCode.KEYCLOAK_TOKEN_ERROR);
             }
 
             long expiresIn = response.expiresIn() != null ? response.expiresIn() : 300L;

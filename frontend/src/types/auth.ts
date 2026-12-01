@@ -47,12 +47,32 @@ export interface DeviceSwitchPrompt {
   newDevice: DeviceSwitchDeviceInfo;
 }
 
+export interface DeviceTransferChallenge {
+  transferChallengeId: string;
+  expiresInSeconds: number;
+  currentDeviceName: string;
+  newDeviceName: string;
+}
+
+export interface PendingTransferNotice {
+  newDeviceName: string;
+  requestedAt: string | null;
+  expiresInSeconds: number;
+}
+
+export interface DeviceTransferCode {
+  code: string;
+  expiresInSeconds: number;
+  expiresAt: string;
+}
+
 export interface AuthResponse {
   status:
     | 'REGISTER_OTP_REQUIRED'
     | 'REGISTERED'
     | 'DEVICE_SWITCH_CONFIRMATION_REQUIRED'
     | 'DEVICE_VERIFICATION_REQUIRED'
+    | 'DEVICE_TRANSFER_CODE_REQUIRED'
     | 'AUTHENTICATED'
     | 'REFRESHED';
   message?: string;
@@ -66,6 +86,8 @@ export interface AuthResponse {
   devices?: BoundDevice[];
   challenge?: OtpChallenge;
   deviceSwitch?: DeviceSwitchPrompt;
+  deviceTransfer?: DeviceTransferChallenge;
+  pendingTransfer?: PendingTransferNotice;
 }
 
 export interface ApiErrorPayload {

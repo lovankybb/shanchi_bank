@@ -46,7 +46,7 @@ export function LoginPage() {
   };
 
   return (
-    <AuthLayout kicker="Hello !" heading="WELCOME BACK">
+    <AuthLayout kicker="Xin chào!" heading="SHANCHI">
       <form ref={formRef} className="flex flex-col gap-5" method="POST" onSubmit={handleSubmit} noValidate>
         <TextFormField
           type="tel"

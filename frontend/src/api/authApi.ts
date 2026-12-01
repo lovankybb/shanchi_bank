@@ -1,4 +1,10 @@
-import type { ApiErrorPayload, AuthResponse, BoundDevice, OtpChallenge } from '../types/auth';
+import type {
+  ApiErrorPayload,
+  AuthResponse,
+  BoundDevice,
+  DeviceTransferCode,
+  OtpChallenge,
+} from '../types/auth';
 
 const API_BASE = '/api/v1';
 
@@ -102,6 +108,23 @@ export function cancelDeviceSwitch(confirmationId: string): Promise<{ message: s
   });
 }
 
+export function verifyDeviceTransferCode(data: {
+  transferChallengeId: string;
+  transferCode: string;
+}): Promise<AuthResponse> {
+  return request<AuthResponse>('/auth/login/device-switch/verify-transfer', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export function cancelDeviceTransfer(transferChallengeId: string): Promise<{ message: string }> {
+  return request<{ message: string }>('/auth/login/device-switch/cancel-transfer', {
+    method: 'POST',
+    body: JSON.stringify({ transferChallengeId }),
+  });
+}
+
 export function resendLoginOtp(challengeId: string): Promise<OtpChallenge> {
   return request<OtpChallenge>('/auth/login/resend', {
     method: 'POST',
@@ -159,6 +182,21 @@ export function listDevices(accessToken: string, deviceId: string): Promise<Boun
       Authorization: `Bearer ${accessToken}`,
       'X-Device-Id': deviceId,
     },
+  });
+}
+
+export function generateDeviceTransferCode(
+  accessToken: string,
+  deviceId: string,
+  pinCode: string,
+): Promise<DeviceTransferCode> {
+  return request<DeviceTransferCode>('/devices/transfer-code', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'X-Device-Id': deviceId,
+    },
+    body: JSON.stringify({ pinCode }),
   });
 }
 

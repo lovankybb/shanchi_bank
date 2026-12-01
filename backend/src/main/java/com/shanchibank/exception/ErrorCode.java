@@ -10,7 +10,7 @@ public enum ErrorCode {
 
     // Validation & Generic
     VALIDATION_ERROR(HttpStatus.BAD_REQUEST, "Dữ liệu đầu vào không hợp lệ"),
-    INVALID_JSON(HttpStatus.BAD_REQUEST, "Request body JSON không hợp lệ"),
+    INVALID_JSON(HttpStatus.BAD_REQUEST, "Dữ liệu yêu cầu không hợp lệ"),
     FORBIDDEN(HttpStatus.FORBIDDEN, "Bạn không có quyền thực hiện thao tác này"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Hệ thống đang gặp sự cố, vui lòng thử lại sau"),
 
@@ -33,18 +33,22 @@ public enum ErrorCode {
     INVALID_OTP(HttpStatus.BAD_REQUEST, "Mã OTP không chính xác."),
     OTP_MAX_ATTEMPTS(HttpStatus.TOO_MANY_REQUESTS, "Bạn đã nhập sai OTP quá số lần cho phép. Vui lòng thử lại sau."),
     OTP_RATE_LIMIT_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "Bạn đã yêu cầu OTP quá giới hạn cho phép trong 1 giờ. Vui lòng thử lại sau."),
+    INVALID_PIN_CODE(HttpStatus.BAD_REQUEST, "Mã PIN Smart OTP không chính xác."),
+    PIN_RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "Bạn đã nhập sai mã PIN Smart OTP quá số lần cho phép. Vui lòng thử lại sau ít phút."),
+    TRANSFER_CODE_NOT_READY(HttpStatus.BAD_REQUEST, "Chưa có mã cấp thiết bị từ thiết bị cũ hoặc mã đã hết hạn. Vui lòng tạo mã trên thiết bị cũ."),
+    INVALID_TRANSFER_CODE(HttpStatus.BAD_REQUEST, "Mã xác thực từ thiết bị cũ không chính xác."),
 
     // Keycloak Integration
-    KEYCLOAK_TOKEN_ERROR(HttpStatus.BAD_GATEWAY, "Không nhận được token hợp lệ từ Keycloak"),
-    KEYCLOAK_CLIENT_CREDENTIALS_FAILED(HttpStatus.BAD_GATEWAY, "Backend không thể xác thực client_credentials với Keycloak"),
-    KEYCLOAK_CLIENT_CONFIG_ERROR(HttpStatus.BAD_GATEWAY, "Client Keycloak chưa bật Direct Access Grants cho luồng đăng nhập BFF"),
-    KEYCLOAK_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "Không thể kết nối tới máy chủ xác thực Keycloak"),
-    KEYCLOAK_USER_CREATE_ERROR(HttpStatus.BAD_GATEWAY, "Đã tạo user trên Keycloak nhưng không lấy được ID"),
-    KEYCLOAK_ROLE_NOT_FOUND(HttpStatus.BAD_GATEWAY, "Không tìm thấy role mặc định trên Keycloak"),
-    KEYCLOAK_VALIDATION_ERROR(HttpStatus.BAD_REQUEST, "Dữ liệu tài khoản không hợp lệ với chính sách Keycloak"),
-    KEYCLOAK_FORBIDDEN(HttpStatus.BAD_GATEWAY, "Service account chưa được cấp đủ quyền quản lý user trên Keycloak"),
-    KEYCLOAK_ADMIN_ERROR(HttpStatus.BAD_GATEWAY, "Không thể giao tiếp với Keycloak Admin API"),
-    KEYCLOAK_AUTH_ERROR(HttpStatus.BAD_GATEWAY, "Xác thực với Keycloak thất bại");
+    KEYCLOAK_TOKEN_ERROR(HttpStatus.BAD_GATEWAY, "Không thể khởi tạo phiên đăng nhập, vui lòng thử lại sau"),
+    KEYCLOAK_CLIENT_CREDENTIALS_FAILED(HttpStatus.BAD_GATEWAY, "Hệ thống xác thực đang gặp sự cố cấu hình, vui lòng thử lại sau"),
+    KEYCLOAK_CLIENT_CONFIG_ERROR(HttpStatus.BAD_GATEWAY, "Dịch vụ đăng nhập hiện chưa sẵn sàng, vui lòng thử lại sau"),
+    KEYCLOAK_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "Không thể kết nối tới hệ thống xác thực, vui lòng thử lại sau"),
+    KEYCLOAK_USER_CREATE_ERROR(HttpStatus.BAD_GATEWAY, "Không thể hoàn tất khởi tạo tài khoản, vui lòng thử lại sau"),
+    KEYCLOAK_ROLE_NOT_FOUND(HttpStatus.BAD_GATEWAY, "Hệ thống chưa thể thiết lập quyền tài khoản, vui lòng thử lại sau"),
+    KEYCLOAK_VALIDATION_ERROR(HttpStatus.BAD_REQUEST, "Thông tin tài khoản không đáp ứng chính sách bảo mật"),
+    KEYCLOAK_FORBIDDEN(HttpStatus.BAD_GATEWAY, "Hệ thống không đủ quyền xử lý yêu cầu tài khoản lúc này"),
+    KEYCLOAK_ADMIN_ERROR(HttpStatus.BAD_GATEWAY, "Hệ thống quản lý tài khoản đang tạm gián đoạn, vui lòng thử lại sau"),
+    KEYCLOAK_AUTH_ERROR(HttpStatus.BAD_GATEWAY, "Xác thực tài khoản thất bại, vui lòng thử lại sau");
 
     private final HttpStatus status;
     private final String defaultMessage;

@@ -5,6 +5,7 @@ import com.shanchibank.config.SecurityConfig;
 import com.shanchibank.dto.auth.AuthResponse;
 import com.shanchibank.dto.auth.DeviceDto;
 import com.shanchibank.dto.auth.DeviceSwitchPromptDto;
+import com.shanchibank.dto.auth.DeviceTransferChallengeDto;
 import com.shanchibank.dto.auth.UserSummaryDto;
 import com.shanchibank.exception.ApiException;
 import com.shanchibank.exception.ErrorCode;
@@ -139,7 +140,7 @@ class AuthControllerWebMvcTest {
                 new UserSummaryDto(UUID.randomUUID(), UUID.randomUUID(), "0912345678", "Nguyen Van A", "ACTIVE", 0, false, List.of("CUSTOMER")),
                 List.of(),
                 List.of(new DeviceDto(deviceRecordId, "Không xác định", true, true, null, null)),
-                null, null
+                null, null, null, null
         ));
 
         mockMvc.perform(get("/api/v1/auth/me").with(jwt().jwt(j -> j.subject(UUID.randomUUID().toString()))))
@@ -162,7 +163,7 @@ class AuthControllerWebMvcTest {
                 "DEVICE_SWITCH_CONFIRMATION_REQUIRED",
                 "Confirm switch?",
                 null, null, null, null, null, null, null, null, null,
-                prompt
+                prompt, null, null
         ));
 
         String body = """
@@ -187,7 +188,7 @@ class AuthControllerWebMvcTest {
     }
 
     @Test
-    void deviceSwitchConfirmAndCancelArePublicAndValidateConfirmationId() throws Exception {
+    void deviceSwitchConfirmCancelAndTransferEndpointsWorkAndValidatePayload() throws Exception {
         String emptyBody = """
                 {
                   "confirmationId": ""
@@ -204,6 +205,33 @@ class AuthControllerWebMvcTest {
         mockMvc.perform(post("/api/v1/auth/login/device-switch/cancel")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"confirmationId\":\"confirm-1\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").exists());
+
+        when(authService.verifyDevice(any())).thenReturn(new AuthResponse(
+                "DEVICE_TRANSFER_CODE_REQUIRED",
+                "Step 2",
+                null, null, null, null, null, null, null, null, null, null,
+                new DeviceTransferChallengeDto("transfer-1", 300L, "Chrome", "Safari"),
+                null
+        ));
+        mockMvc.perform(post("/api/v1/auth/login/verify")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"challengeId\":\"chal-1\",\"otp\":\"123456\"}"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("DEVICE_TRANSFER_CODE_REQUIRED"))
+                .andExpect(jsonPath("$.deviceTransfer.transferChallengeId").value("transfer-1"));
+
+        mockMvc.perform(post("/api/v1/auth/login/device-switch/verify-transfer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"transferChallengeId\":\"transfer-1\",\"transferCode\":\"12\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.fieldErrors.transferCode").exists());
+
+        mockMvc.perform(post("/api/v1/auth/login/device-switch/cancel-transfer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"transferChallengeId\":\"transfer-1\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.message").exists());
     }

@@ -174,4 +174,77 @@ class OtpChallengeServiceTest {
         assertThat(service.isSessionRevoked("sid-old-2")).isTrue();
         assertThat(service.isSessionRevoked("sid-new")).isFalse();
     }
+
+    @Test
+    void oldDeviceTransferCodeNeverLogsSmsOtpAndValidatesWithoutBurningAttemptBeforeCodeExists() {
+        UUID userId = UUID.randomUUID();
+        UUID kcId = UUID.randomUUID();
+        OtpChallengeService.CreatedDeviceTransferChallenge transfer = service.createDeviceTransferVerifyChallenge(
+                userId, kcId, "0912345678", "dev-new", "Safari", "ref-temp", "Chrome"
+        );
+
+        assertThat(service.getPendingTransferNotice(userId)).isPresent();
+        assertThatThrownBy(() -> service.verifyOldDeviceTransferCode(transfer.transferChallengeId(), "123456", null))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.TRANSFER_CODE_NOT_READY);
+
+        OtpChallengeService.CreatedOldDeviceTransferCode code =
+                service.createOldDeviceTransferCode(userId, "dev-old");
+        assertThat(code.rawCode()).matches("\\d{6}");
+        assertThat(logAppender.list).noneMatch(e -> e.getFormattedMessage().contains("[OTP-SMS]"));
+
+        String wrongCode = "000000".equals(code.rawCode()) ? "111111" : "000000";
+        assertThatThrownBy(() -> service.verifyOldDeviceTransferCode(transfer.transferChallengeId(), wrongCode, null))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_TRANSFER_CODE);
+
+        OtpChallengeService.DeviceTransferVerifyChallenge verified =
+                service.verifyOldDeviceTransferCode(transfer.transferChallengeId(), code.rawCode(), null);
+        assertThat(verified.deviceId()).isEqualTo("dev-new");
+        assertThat(service.getPendingTransferNotice(userId)).isEmpty();
+    }
+
+    @Test
+    void oldDeviceTransferCodeAbortsSessionOnMaxFailedAttemptsAndPinRateLimitLocksAfterFiveFailures() {
+        UUID userId = UUID.randomUUID();
+        UUID kcId = UUID.randomUUID();
+        OtpChallengeService.CreatedDeviceTransferChallenge transfer = service.createDeviceTransferVerifyChallenge(
+                userId, kcId, "0912345678", "dev-new", "Safari", "ref-secret", "Chrome"
+        );
+        OtpChallengeService.CreatedOldDeviceTransferCode code =
+                service.createOldDeviceTransferCode(userId, "dev-old");
+        String wrongCode = "000000".equals(code.rawCode()) ? "111111" : "000000";
+        AtomicBoolean aborted = new AtomicBoolean(false);
+
+        for (int i = 1; i <= 4; i++) {
+            assertThatThrownBy(() -> service.verifyOldDeviceTransferCode(
+                    transfer.transferChallengeId(), wrongCode, t -> aborted.set(true)))
+                    .isInstanceOf(ApiException.class)
+                    .extracting("errorCode")
+                    .isEqualTo(ErrorCode.INVALID_TRANSFER_CODE);
+            assertThat(aborted).isFalse();
+        }
+
+        assertThatThrownBy(() -> service.verifyOldDeviceTransferCode(
+                transfer.transferChallengeId(), wrongCode, t -> aborted.set(true)))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.OTP_MAX_ATTEMPTS);
+        assertThat(aborted).isTrue();
+        assertThat(service.getPendingTransferNotice(userId)).isEmpty();
+
+        for (int i = 0; i < 5; i++) {
+            service.assertPinNotLocked(userId);
+            service.recordPinFailure(userId);
+        }
+        assertThatThrownBy(() -> service.assertPinNotLocked(userId))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.PIN_RATE_LIMITED);
+
+        service.clearPinFailures(userId);
+        service.assertPinNotLocked(userId);
+    }
 }

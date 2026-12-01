@@ -17,18 +17,23 @@ const OTP_COPY: Record<OtpVerificationMode, { kicker: string; heading: string; d
     backPath: '/login',
   },
   'device-switch': {
-    kicker: 'Device Switch',
-    heading: 'SWITCH DEVICE',
-    description: 'Nhập mã OTP 6 chữ số để xác nhận liên kết thiết bị mới và hủy liên kết thiết bị cũ cho',
+    kicker: 'Device Switch • Bước 1/2',
+    heading: 'VERIFY PHONE OTP',
+    description:
+      'Bước 1/2: Nhập mã OTP 6 chữ số gửi về số điện thoại để tiếp tục bước xác thực trên thiết bị cũ cho',
     backPath: '/login',
   },
 };
 
 export function VerifyOtpPage() {
   const navigate = useNavigate();
-  const { pendingOtp, loading, verifyPendingOtp, resendPendingOtp, clearPendingOtp, clearAlerts } = useAuth();
+  const { pendingOtp, pendingDeviceTransfer, loading, verifyPendingOtp, resendPendingOtp, clearPendingOtp, clearAlerts } =
+    useAuth();
 
   if (!pendingOtp) {
+    if (pendingDeviceTransfer) {
+      return <Navigate to="/verify-device-transfer" replace />;
+    }
     return <Navigate to="/login" replace />;
   }
 
@@ -36,8 +41,12 @@ export function VerifyOtpPage() {
 
   const handleVerify = async (otp: string) => {
     try {
-      await verifyPendingOtp(otp);
-      navigate('/dashboard');
+      const nextStatus = await verifyPendingOtp(otp);
+      if (nextStatus === 'DEVICE_TRANSFER_CODE_REQUIRED') {
+        navigate('/verify-device-transfer');
+      } else if (nextStatus) {
+        navigate('/dashboard');
+      }
     } catch {
       // Error banner is handled by AuthContext
     }

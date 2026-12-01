@@ -1,7 +1,10 @@
 package com.shanchibank.controller;
 
 import com.shanchibank.dto.auth.DeviceDto;
+import com.shanchibank.dto.auth.DeviceTransferCodeDto;
+import com.shanchibank.dto.auth.GenerateTransferCodeRequest;
 import com.shanchibank.service.auth.AuthService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -24,6 +27,15 @@ public class DeviceController {
             @RequestHeader(value = "X-Device-Id", required = false) String currentDeviceId
     ) {
         return ResponseEntity.ok(authService.listDevices(jwt, currentDeviceId));
+    }
+
+    @PostMapping("/transfer-code")
+    public ResponseEntity<DeviceTransferCodeDto> generateTransferCode(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestHeader(value = "X-Device-Id", required = false) String currentDeviceId,
+            @Valid @RequestBody GenerateTransferCodeRequest request
+    ) {
+        return ResponseEntity.ok(authService.generateTransferCodeOnTrustedDevice(jwt, currentDeviceId, request));
     }
 
     @DeleteMapping("/{deviceId}")

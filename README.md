@@ -46,17 +46,20 @@ mvn spring-boot:run
 | `POST` | `/api/v1/auth/register/verify` | Xác thực OTP đăng ký, tạo user Keycloak (qua `client_credentials`) + PostgreSQL (`users`, `accounts`, `devices`) kèm rollback bù trừ |
 | `POST` | `/api/v1/auth/register/resend` | Tạo lại OTP đăng ký (giới hạn 5 lần/giờ) |
 | `POST` | `/api/v1/auth/login` | Xác thực mật khẩu với Keycloak BFF: thiết bị cũ tin cậy đăng nhập thẳng không cần OTP; thiết bị mới (khi đã có thiết bị cũ) trả trạng thái xác nhận đổi thiết bị (`DEVICE_SWITCH_CONFIRMATION_REQUIRED`) |
-| `POST` | `/api/v1/auth/login/device-switch/confirm` | Xác nhận đổi sang thiết bị mới và phát hành OTP challenge (`DEVICE_SWITCH`, log OTP `[OTP-SMS]`, alias `/api/v1/auth/device/switch/confirm`) |
+| `POST` | `/api/v1/auth/login/device-switch/confirm` | Xác nhận đổi sang thiết bị mới và phát hành OTP SĐT Bước 1 (`DEVICE_SWITCH`, log OTP `[OTP-SMS]`, alias `/api/v1/auth/device/switch/confirm`) |
 | `POST` | `/api/v1/auth/login/device-switch/cancel` | Hủy yêu cầu đổi thiết bị, giữ nguyên liên kết thiết bị cũ và đóng phiên tạm trên Keycloak (alias `/api/v1/auth/device/switch/cancel`) |
-| `POST` | `/api/v1/auth/login/verify` | Xác thực OTP thiết bị mới (Redis TTL + tối đa 5 lần thử), gắn kết thiết bị mới (`is_trusted = true`), hủy liên kết thiết bị cũ (`is_trusted = false`) và thu hồi session cũ trên Keycloak (alias `/api/v1/auth/device/verify`) |
+| `POST` | `/api/v1/auth/login/verify` | Xác thực OTP SĐT: nếu tài khoản chưa có thiết bị tin cậy thì gắn kết luôn; nếu đang đổi từ thiết bị cũ thì trả `DEVICE_TRANSFER_CODE_REQUIRED` chờ mã từ thiết bị cũ (alias `/api/v1/auth/device/verify`) |
+| `POST` | `/api/v1/auth/login/device-switch/verify-transfer` | Bước 2: xác thực mã 6 số lấy từ thiết bị cũ, gắn kết thiết bị mới (`is_trusted = true`), hủy liên kết thiết bị cũ (`is_trusted = false`) và thu hồi session cũ trên Keycloak (alias `/api/v1/auth/device/switch/verify-transfer`) |
+| `POST` | `/api/v1/auth/login/device-switch/cancel-transfer` | Hủy phiên chờ chuyển thiết bị ở Bước 2 và đóng phiên tạm trên Keycloak (alias `/api/v1/auth/device/switch/cancel-transfer`) |
 | `POST` | `/api/v1/auth/login/resend` | Gửi lại OTP xác thực thiết bị (giới hạn 5 lần/giờ, alias `/api/v1/auth/device/resend`) |
 | `POST` | `/api/v1/auth/refresh` | Làm mới `accessToken` & `refreshToken` qua Keycloak (yêu cầu `X-Device-Id` đang tin cậy) |
 | `POST` | `/api/v1/auth/logout` | Thu hồi phiên trên Keycloak |
 | `POST` | `/api/v1/auth/forgot-password` | Tạo OTP đặt lại mật khẩu lưu Redis |
 | `POST` | `/api/v1/auth/reset-password` | Xác thực OTP & đặt lại mật khẩu trên Keycloak (qua `client_credentials`) |
-| `GET` | `/api/v1/auth/me` | Lấy thông tin user, tài khoản thanh toán & danh sách thiết bị (yêu cầu Bearer JWT) |
+| `GET` | `/api/v1/auth/me` | Lấy thông tin user, tài khoản thanh toán, danh sách thiết bị & thông báo chờ chuyển thiết bị (yêu cầu Bearer JWT) |
 | `GET` | `/api/v1/devices` | Danh sách thiết bị của user (yêu cầu Bearer JWT) |
-| `DELETE` | `/api/v1/devices/{deviceId}` | Thu hồi quyền tin cậy của thiết bị (yêu cầu Bearer JWT) |
+| `POST` | `/api/v1/devices/transfer-code` | Thiết bị cũ tin cậy xác thực Mã PIN Smart OTP để cấp mã chuyển giao 6 số cho thiết bị mới (yêu cầu Bearer JWT + `X-Device-Id`) |
+| `DELETE` | `/api/v1/devices/{id}` | Thu hồi quyền tin cậy của thiết bị (yêu cầu Bearer JWT) |
 
 ---
 

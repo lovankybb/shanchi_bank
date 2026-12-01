@@ -103,10 +103,8 @@ public class KeycloakAdminClient {
                     .body(new ParameterizedTypeReference<>() {});
 
             if (role == null || role.get("id") == null) {
-                throw new ApiException(
-                        ErrorCode.KEYCLOAK_ROLE_NOT_FOUND,
-                        "Không tìm thấy role '" + roleName + "' trên Keycloak"
-                );
+                log.error("Default realm role '{}' not found in Keycloak", roleName);
+                throw new ApiException(ErrorCode.KEYCLOAK_ROLE_NOT_FOUND);
             }
 
             keycloakRestClient.post()
@@ -235,6 +233,6 @@ public class KeycloakAdminClient {
         if (code == 403) {
             return new ApiException(ErrorCode.KEYCLOAK_FORBIDDEN);
         }
-        return new ApiException(ErrorCode.KEYCLOAK_ADMIN_ERROR, "Lỗi từ hệ thống định danh Keycloak (" + code + ")");
+        return new ApiException(ErrorCode.KEYCLOAK_ADMIN_ERROR);
     }
 }

@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 
 import java.security.SecureRandom;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
@@ -28,9 +29,13 @@ public class OtpChallengeService {
     private static final String REGISTER_VERIFY_PREFIX = "register_verify:";
     private static final String DEVICE_SWITCH_CONFIRM_PREFIX = "device_switch_confirm:";
     private static final String DEVICE_VERIFY_PREFIX = "device_verify:";
+    private static final String DEVICE_TRANSFER_VERIFY_PREFIX = "device_transfer_verify:";
+    private static final String DEVICE_TRANSFER_CODE_PREFIX = "device_transfer_code:";
+    private static final String PENDING_TRANSFER_NOTICE_PREFIX = "pending_transfer_notice:";
     private static final String PWD_RESET_PREFIX = "pwd_reset:";
     private static final String OTP_RATE_PREFIX = "otp_rate:";
     private static final String LOGIN_FAIL_PREFIX = "login_fail:";
+    private static final String PIN_FAIL_PREFIX = "pin_fail:";
     private static final String REVOKED_SESSION_PREFIX = "revoked_sid:";
 
     private final StringRedisTemplate redisTemplate;
@@ -80,17 +85,31 @@ public class OtpChallengeService {
             String deviceName,
             String otpHash,
             String refreshToken,
+            boolean requiresOldDeviceCode,
             int attempts
     ) implements OtpPayload {
+        public DeviceVerifyChallenge(
+                UUID userId,
+                UUID keycloakId,
+                String phoneNumber,
+                String deviceId,
+                String deviceName,
+                String otpHash,
+                String refreshToken,
+                int attempts
+        ) {
+            this(userId, keycloakId, phoneNumber, deviceId, deviceName, otpHash, refreshToken, false, attempts);
+        }
+
         public DeviceVerifyChallenge withAttempts(int nextAttempts) {
             return new DeviceVerifyChallenge(
-                    userId, keycloakId, phoneNumber, deviceId, deviceName, otpHash, refreshToken, nextAttempts
+                    userId, keycloakId, phoneNumber, deviceId, deviceName, otpHash, refreshToken, requiresOldDeviceCode, nextAttempts
             );
         }
 
         public DeviceVerifyChallenge withNewOtp(String newOtpHash) {
             return new DeviceVerifyChallenge(
-                    userId, keycloakId, phoneNumber, deviceId, deviceName, newOtpHash, refreshToken, 0
+                    userId, keycloakId, phoneNumber, deviceId, deviceName, newOtpHash, refreshToken, requiresOldDeviceCode, 0
             );
         }
     }
@@ -132,33 +151,111 @@ public class OtpChallengeService {
     ) {
     }
 
+    public record OldDeviceTransferCode(
+            String codeHash,
+            String issuedByDeviceId,
+            String expiresAtIso
+    ) {
+    }
+
+    public record CreatedOldDeviceTransferCode(
+            String rawCode,
+            long expiresInSeconds,
+            Instant expiresAt
+    ) {
+    }
+
+    public record DeviceTransferVerifyChallenge(
+            UUID userId,
+            UUID keycloakId,
+            String phoneNumber,
+            String deviceId,
+            String deviceName,
+            String refreshToken,
+            String currentDeviceName,
+            int attempts
+    ) {
+        public DeviceTransferVerifyChallenge withAttempts(int nextAttempts) {
+            return new DeviceTransferVerifyChallenge(
+                    userId, keycloakId, phoneNumber, deviceId, deviceName, refreshToken, currentDeviceName, nextAttempts
+            );
+        }
+    }
+
+    public record CreatedDeviceTransferChallenge(
+            String transferChallengeId,
+            long expiresInSeconds,
+            String currentDeviceName,
+            String newDeviceName
+    ) {
+    }
+
+    public record PendingTransferNotice(
+            String newDeviceName,
+            String requestedAtIso
+    ) {
+    }
+
+    public record ActivePendingTransferNotice(
+            String newDeviceName,
+            Instant requestedAt,
+            long expiresInSeconds
+    ) {
+    }
+
     public void assertLoginNotLocked(String phoneNumber) {
-        String key = LOGIN_FAIL_PREFIX + phoneNumber;
+        assertNotLocked(
+                LOGIN_FAIL_PREFIX + phoneNumber,
+                appProperties.getLogin().getMaxFailedAttempts(),
+                ErrorCode.LOGIN_RATE_LIMITED
+        );
+    }
+
+    public void recordLoginFailure(String phoneNumber) {
+        recordFailure(LOGIN_FAIL_PREFIX + phoneNumber, appProperties.getLogin().getLockoutSeconds());
+    }
+
+    public void clearLoginFailures(String phoneNumber) {
+        redisTemplate.delete(LOGIN_FAIL_PREFIX + phoneNumber);
+    }
+
+    public void assertPinNotLocked(UUID userId) {
+        assertNotLocked(
+                PIN_FAIL_PREFIX + userId,
+                appProperties.getOtp().getMaxVerifyAttempts(),
+                ErrorCode.PIN_RATE_LIMITED
+        );
+    }
+
+    public void recordPinFailure(UUID userId) {
+        recordFailure(PIN_FAIL_PREFIX + userId, appProperties.getLogin().getLockoutSeconds());
+    }
+
+    public void clearPinFailures(UUID userId) {
+        redisTemplate.delete(PIN_FAIL_PREFIX + userId);
+    }
+
+    private void assertNotLocked(String key, int maxAttempts, ErrorCode errorCode) {
         String value = redisTemplate.opsForValue().get(key);
         if (value == null) {
             return;
         }
         try {
             int failures = Integer.parseInt(value);
-            if (failures >= appProperties.getLogin().getMaxFailedAttempts()) {
-                throw new ApiException(ErrorCode.LOGIN_RATE_LIMITED);
+            if (failures >= maxAttempts) {
+                throw new ApiException(errorCode);
             }
         } catch (NumberFormatException ignored) {
             redisTemplate.delete(key);
         }
     }
 
-    public void recordLoginFailure(String phoneNumber) {
-        String key = LOGIN_FAIL_PREFIX + phoneNumber;
+    private void recordFailure(String key, long lockoutSeconds) {
         Long failures = redisTemplate.opsForValue().increment(key);
         Long ttl = redisTemplate.getExpire(key, TimeUnit.SECONDS);
         if (failures != null && (failures == 1L || ttl == null || ttl < 0)) {
-            redisTemplate.expire(key, Duration.ofSeconds(appProperties.getLogin().getLockoutSeconds()));
+            redisTemplate.expire(key, Duration.ofSeconds(lockoutSeconds));
         }
-    }
-
-    public void clearLoginFailures(String phoneNumber) {
-        redisTemplate.delete(LOGIN_FAIL_PREFIX + phoneNumber);
     }
 
     public CreatedChallenge createRegisterChallenge(
@@ -266,8 +363,11 @@ public class OtpChallengeService {
     }
 
     private Optional<DeviceSwitchPending> popDeviceSwitchPending(String confirmationId) {
-        String key = DEVICE_SWITCH_CONFIRM_PREFIX + confirmationId;
-        Optional<DeviceSwitchPending> existing = readJson(key, DeviceSwitchPending.class);
+        return popJson(DEVICE_SWITCH_CONFIRM_PREFIX + confirmationId, DeviceSwitchPending.class);
+    }
+
+    private <T> Optional<T> popJson(String key, Class<T> type) {
+        Optional<T> existing = readJson(key, type);
         if (existing.isEmpty()) {
             return Optional.empty();
         }
@@ -275,6 +375,141 @@ public class OtpChallengeService {
             return Optional.empty();
         }
         return existing;
+    }
+
+    public CreatedOldDeviceTransferCode createOldDeviceTransferCode(UUID userId, String issuedByDeviceId) {
+        String rawCode = generateSixDigitOtp();
+        long ttl = appProperties.getOtp().getTtlSeconds();
+        Instant expiresAt = Instant.now().plusSeconds(ttl);
+        OldDeviceTransferCode payload = new OldDeviceTransferCode(
+                passwordEncoder.encode(rawCode),
+                issuedByDeviceId,
+                expiresAt.toString()
+        );
+        saveJson(DEVICE_TRANSFER_CODE_PREFIX + userId, payload, ttl);
+        log.info("Generated old-device transfer code for userId={} ttl={}s", userId, ttl);
+        return new CreatedOldDeviceTransferCode(rawCode, ttl, expiresAt);
+    }
+
+    public CreatedDeviceTransferChallenge createDeviceTransferVerifyChallenge(
+            UUID userId,
+            UUID keycloakId,
+            String phoneNumber,
+            String deviceId,
+            String deviceName,
+            String refreshToken,
+            String currentDeviceName
+    ) {
+        String transferChallengeId = UUID.randomUUID().toString();
+        long ttl = appProperties.getOtp().getTtlSeconds();
+        DeviceTransferVerifyChallenge payload = new DeviceTransferVerifyChallenge(
+                userId,
+                keycloakId,
+                phoneNumber,
+                deviceId,
+                deviceName,
+                refreshToken,
+                currentDeviceName,
+                0
+        );
+        saveJson(DEVICE_TRANSFER_VERIFY_PREFIX + transferChallengeId, payload, ttl);
+        saveJson(
+                PENDING_TRANSFER_NOTICE_PREFIX + userId,
+                new PendingTransferNotice(deviceName, Instant.now().toString()),
+                ttl
+        );
+        return new CreatedDeviceTransferChallenge(transferChallengeId, ttl, currentDeviceName, deviceName);
+    }
+
+    public DeviceTransferVerifyChallenge verifyOldDeviceTransferCode(
+            String transferChallengeId,
+            String rawCode,
+            Consumer<String> onAbortRefreshToken
+    ) {
+        String verifyKey = DEVICE_TRANSFER_VERIFY_PREFIX + transferChallengeId;
+        DeviceTransferVerifyChallenge verifyChallenge = readJson(verifyKey, DeviceTransferVerifyChallenge.class)
+                .orElseThrow(() -> new ApiException(
+                        ErrorCode.CHALLENGE_EXPIRED,
+                        "Phiên chuyển đổi thiết bị đã hết hạn hoặc không tồn tại. Vui lòng đăng nhập lại."
+                ));
+
+        String codeKey = DEVICE_TRANSFER_CODE_PREFIX + verifyChallenge.userId();
+        String noticeKey = PENDING_TRANSFER_NOTICE_PREFIX + verifyChallenge.userId();
+        OldDeviceTransferCode codePayload = readJson(codeKey, OldDeviceTransferCode.class)
+                .orElseThrow(() -> new ApiException(ErrorCode.TRANSFER_CODE_NOT_READY));
+
+        int nextAttempts = verifyChallenge.attempts() + 1;
+        int maxAttempts = appProperties.getOtp().getMaxVerifyAttempts();
+        if (nextAttempts > maxAttempts) {
+            throw abortTransferOnMaxAttempts(verifyKey, codeKey, noticeKey, verifyChallenge, onAbortRefreshToken);
+        }
+
+        if (!passwordEncoder.matches(rawCode, codePayload.codeHash())) {
+            if (nextAttempts == maxAttempts) {
+                throw abortTransferOnMaxAttempts(verifyKey, codeKey, noticeKey, verifyChallenge, onAbortRefreshToken);
+            }
+            long remainingTtl = remainingTtlOrDefault(verifyKey);
+            saveJson(verifyKey, verifyChallenge.withAttempts(nextAttempts), remainingTtl);
+            int remaining = maxAttempts - nextAttempts;
+            throw new ApiException(
+                    ErrorCode.INVALID_TRANSFER_CODE,
+                    "Mã xác thực từ thiết bị cũ không chính xác. Còn " + remaining + " lần thử."
+            );
+        }
+
+        if (!Boolean.TRUE.equals(redisTemplate.delete(verifyKey))) {
+            throw new ApiException(
+                    ErrorCode.CHALLENGE_EXPIRED,
+                    "Phiên chuyển đổi thiết bị đã hết hạn hoặc đã được xử lý. Vui lòng đăng nhập lại."
+            );
+        }
+        redisTemplate.delete(codeKey);
+        redisTemplate.delete(noticeKey);
+        return verifyChallenge;
+    }
+
+    private ApiException abortTransferOnMaxAttempts(
+            String verifyKey,
+            String codeKey,
+            String noticeKey,
+            DeviceTransferVerifyChallenge verifyChallenge,
+            Consumer<String> onAbortRefreshToken
+    ) {
+        redisTemplate.delete(verifyKey);
+        redisTemplate.delete(codeKey);
+        redisTemplate.delete(noticeKey);
+        if (onAbortRefreshToken != null) {
+            onAbortRefreshToken.accept(verifyChallenge.refreshToken());
+        }
+        return new ApiException(
+                ErrorCode.OTP_MAX_ATTEMPTS,
+                "Bạn đã nhập sai mã xác thực từ thiết bị cũ quá số lần cho phép. Vui lòng đăng nhập lại."
+        );
+    }
+
+    public Optional<DeviceTransferVerifyChallenge> cancelDeviceTransferVerifyQuietly(String transferChallengeId) {
+        Optional<DeviceTransferVerifyChallenge> popped =
+                popJson(DEVICE_TRANSFER_VERIFY_PREFIX + transferChallengeId, DeviceTransferVerifyChallenge.class);
+        popped.ifPresent(p -> redisTemplate.delete(PENDING_TRANSFER_NOTICE_PREFIX + p.userId()));
+        return popped;
+    }
+
+    public Optional<ActivePendingTransferNotice> getPendingTransferNotice(UUID userId) {
+        String key = PENDING_TRANSFER_NOTICE_PREFIX + userId;
+        Optional<PendingTransferNotice> notice = readJson(key, PendingTransferNotice.class);
+        if (notice.isEmpty()) {
+            return Optional.empty();
+        }
+        long ttl = remainingTtlOrDefault(key);
+        Instant requestedAt = null;
+        if (notice.get().requestedAtIso() != null && !notice.get().requestedAtIso().isBlank()) {
+            try {
+                requestedAt = Instant.parse(notice.get().requestedAtIso());
+            } catch (Exception ignored) {
+                requestedAt = null;
+            }
+        }
+        return Optional.of(new ActivePendingTransferNotice(notice.get().newDeviceName(), requestedAt, ttl));
     }
 
     public CreatedChallenge createDeviceVerifyChallenge(
@@ -286,12 +521,42 @@ public class OtpChallengeService {
             String refreshToken,
             String purpose
     ) {
+        return createDeviceVerifyChallenge(
+                userId,
+                keycloakId,
+                phoneNumber,
+                deviceId,
+                deviceName,
+                refreshToken,
+                purpose,
+                false
+        );
+    }
+
+    public CreatedChallenge createDeviceVerifyChallenge(
+            UUID userId,
+            UUID keycloakId,
+            String phoneNumber,
+            String deviceId,
+            String deviceName,
+            String refreshToken,
+            String purpose,
+            boolean requiresOldDeviceCode
+    ) {
         return createChallenge(
                 DEVICE_VERIFY_PREFIX,
                 purpose,
                 phoneNumber,
                 otpHash -> new DeviceVerifyChallenge(
-                        userId, keycloakId, phoneNumber, deviceId, deviceName, otpHash, refreshToken, 0
+                        userId,
+                        keycloakId,
+                        phoneNumber,
+                        deviceId,
+                        deviceName,
+                        otpHash,
+                        refreshToken,
+                        requiresOldDeviceCode,
+                        0
                 )
         );
     }

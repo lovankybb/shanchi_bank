@@ -26,8 +26,8 @@ public record RegisterRequest(
         @Pattern(regexp = "^\\d{6}$", message = "Mã PIN Smart OTP phải gồm đúng 6 chữ số")
         String pinCode,
 
-        @NotBlank(message = "Thiếu mã định danh thiết bị (deviceId)")
-        @Size(min = 4, max = 100, message = "deviceId phải từ 4 đến 100 ký tự")
+        @NotBlank(message = "Thiếu thông tin định danh thiết bị")
+        @Size(min = 4, max = 100, message = "Mã định danh thiết bị phải từ 4 đến 100 ký tự")
         String deviceId,
 
         @Size(max = 100, message = "Tên thiết bị tối đa 100 ký tự")

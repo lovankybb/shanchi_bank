@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { PortalLayout } from './components/PortalLayout';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { DashboardPage } from './pages/DashboardPage';
 import { ConfirmDeviceSwitchPage } from './pages/ConfirmDeviceSwitchPage';
@@ -7,6 +8,8 @@ import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
+import { SecurityPage } from './pages/SecurityPage';
+import { VerifyDeviceTransferPage } from './pages/VerifyDeviceTransferPage';
 import { VerifyOtpPage } from './pages/VerifyOtpPage';
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
@@ -60,6 +63,14 @@ function AppRoutes() {
           </GuestOnlyRoute>
         }
       />
+      <Route
+        path="/verify-device-transfer"
+        element={
+          <GuestOnlyRoute>
+            <VerifyDeviceTransferPage />
+          </GuestOnlyRoute>
+        }
+      />
       <Route path="/verify-device" element={<Navigate to="/verify-otp" replace />} />
       <Route
         path="/forgot-password"
@@ -78,13 +89,16 @@ function AppRoutes() {
         }
       />
       <Route
-        path="/dashboard"
         element={
           <ProtectedRoute>
-            <DashboardPage />
+            <PortalLayout />
           </ProtectedRoute>
         }
-      />
+      >
+        <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/security" element={<SecurityPage />} />
+        <Route path="/devices" element={<Navigate to="/security" replace />} />
+      </Route>
       <Route path="*" element={<Navigate to="/login" replace />} />
     </Routes>
   );

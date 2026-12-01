@@ -334,7 +334,7 @@ class AuthServiceTest {
 
         when(otpChallengeService.consumeDeviceSwitchPending("confirm-1")).thenReturn(pending);
         when(otpChallengeService.createDeviceVerifyChallenge(
-                userId, kcId, "0912345678", "dev-new", "Safari", "ref-temp", "DEVICE_SWITCH"))
+                userId, kcId, "0912345678", "dev-new", "Safari", "ref-temp", "DEVICE_SWITCH", true))
                 .thenReturn(new OtpChallengeService.CreatedChallenge("chal-switch-1", "998877", 300L));
 
         AuthResponse confirmRes = authService.confirmDeviceSwitch(new DeviceSwitchConfirmationRequest("confirm-1"));
@@ -356,7 +356,8 @@ class AuthServiceTest {
         );
 
         when(otpChallengeService.consumeDeviceSwitchPending("confirm-rate")).thenReturn(pending);
-        when(otpChallengeService.createDeviceVerifyChallenge(any(), any(), any(), any(), any(), any(), any()))
+        when(otpChallengeService.createDeviceVerifyChallenge(
+                any(), any(), any(), any(), any(), any(), any(), eq(true)))
                 .thenThrow(new ApiException(ErrorCode.OTP_RATE_LIMIT_EXCEEDED));
 
         assertThatThrownBy(() -> authService.confirmDeviceSwitch(new DeviceSwitchConfirmationRequest("confirm-rate")))
@@ -367,7 +368,7 @@ class AuthServiceTest {
     }
 
     @Test
-    void verifyDeviceTrustsNewDeviceUnlinksOldDevicesAndRevokesOldSessions() {
+    void verifyDeviceStep1RequiresOldDeviceTransferCodeBeforeTouchingDevices() {
         UUID kcId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
         UserEntity user = UserEntity.builder()
@@ -379,10 +380,50 @@ class AuthServiceTest {
                 .deviceName("Chrome").trusted(true).lastSignedInAt(Instant.now()).build();
 
         OtpChallengeService.DeviceVerifyChallenge chal = new OtpChallengeService.DeviceVerifyChallenge(
-                userId, kcId, "0987654312", "new-phone", "iPhone", "otp-hash", "ref-old", 0
+                userId, kcId, "0987654312", "new-phone", "iPhone", "otp-hash", "ref-old", true, 0
         );
 
-        when(otpChallengeService.verifyDeviceChallenge(eq("chal-123"), eq("654321"), any())).thenReturn(chal);
+        when(otpChallengeService.verifyDeviceChallenge(eq("chal-step1"), eq("654321"), any())).thenReturn(chal);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(deviceRepository.findAllByUserIdAndTrustedTrueOrderByLastSignedInAtDesc(userId))
+                .thenReturn(List.of(oldTrusted));
+        when(otpChallengeService.createDeviceTransferVerifyChallenge(
+                userId, kcId, "0987654312", "new-phone", "iPhone", "ref-old", "Chrome"))
+                .thenReturn(new OtpChallengeService.CreatedDeviceTransferChallenge("transfer-1", 300L, "Chrome", "iPhone"));
+
+        AuthResponse res = authService.verifyDevice(new VerifyDeviceRequest("chal-step1", "654321"));
+
+        assertThat(res.status()).isEqualTo("DEVICE_TRANSFER_CODE_REQUIRED");
+        assertThat(res.accessToken()).isNull();
+        assertThat(res.deviceTransfer()).isNotNull();
+        assertThat(res.deviceTransfer().transferChallengeId()).isEqualTo("transfer-1");
+        assertThat(res.deviceTransfer().currentDeviceName()).isEqualTo("Chrome");
+        assertThat(res.deviceTransfer().newDeviceName()).isEqualTo("iPhone");
+        assertThat(oldTrusted.isTrusted()).isTrue();
+        verify(deviceRepository, never()).save(any());
+        verify(deviceRepository, never()).saveAll(any());
+        verify(keycloakAdminClient, never()).revokeOtherUserSessionsQuietly(any(), any());
+    }
+
+    @Test
+    void verifyDeviceTransferCodeLinksNewDeviceUnlinksOldDevicesAndRevokesOldSessions() {
+        UUID kcId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UserEntity user = UserEntity.builder()
+                .id(userId).keycloakId(kcId).phoneNumber("0987654312")
+                .fullName("Khách hàng").passwordHash("[KEYCLOAK_MANAGED]")
+                .pinCodeHash("hash").status(UserStatus.ACTIVE).build();
+        DeviceEntity oldTrusted = DeviceEntity.builder()
+                .id(UUID.randomUUID()).user(user).deviceId("old-phone")
+                .deviceName("Chrome").trusted(true).lastSignedInAt(Instant.now()).build();
+
+        OtpChallengeService.DeviceTransferVerifyChallenge pendingTransfer =
+                new OtpChallengeService.DeviceTransferVerifyChallenge(
+                        userId, kcId, "0987654312", "new-phone", "iPhone", "ref-old", "Chrome", 0
+                );
+
+        when(otpChallengeService.verifyOldDeviceTransferCode(eq("transfer-1"), eq("112233"), any()))
+                .thenReturn(pendingTransfer);
         when(keycloakAuthClient.refreshToken("ref-old"))
                 .thenReturn(new KeycloakTokenResponse("acc-new", "ref-new", 300L, 1800L, "Bearer", "openid", null));
         when(jwtDecoder.decode("acc-new")).thenReturn(mockJwt(kcId, "0987654312", List.of("CUSTOMER"), "sid-new"));
@@ -395,7 +436,7 @@ class AuthServiceTest {
         when(accountRepository.findAllByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of());
         when(deviceRepository.findAllByUserIdOrderByLastSignedInAtDesc(userId)).thenReturn(List.of());
 
-        AuthResponse res = authService.verifyDevice(new VerifyDeviceRequest("chal-123", "654321"));
+        AuthResponse res = authService.verifyDeviceTransferCode(new VerifyDeviceTransferRequest("transfer-1", "112233"));
 
         assertThat(res.status()).isEqualTo("AUTHENTICATED");
         assertThat(res.accessToken()).isEqualTo("acc-new");
@@ -408,6 +449,92 @@ class AuthServiceTest {
         verify(deviceRepository).save(argThat(d -> d.isTrusted() && "new-phone".equals(d.getDeviceId())));
         verify(keycloakAdminClient).revokeOtherUserSessionsQuietly(kcId, "sid-new");
         verify(otpChallengeService).markSessionsRevoked(List.of("sid-old"), 900L);
+    }
+
+    @Test
+    void generateTransferCodeOnTrustedDeviceValidatesTrustedDeviceAndPin() {
+        UUID kcId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UserEntity user = UserEntity.builder()
+                .id(userId).keycloakId(kcId).phoneNumber("0912345678")
+                .fullName("Nguyen Van A").passwordHash("[KEYCLOAK_MANAGED]")
+                .pinCodeHash(passwordEncoder.encode("123456")).status(UserStatus.ACTIVE).build();
+        DeviceEntity trustedOld = DeviceEntity.builder()
+                .id(UUID.randomUUID()).user(user).deviceId("dev-old")
+                .deviceName("Chrome").trusted(true).lastSignedInAt(Instant.now()).build();
+        Jwt jwt = mockJwt(kcId, "0912345678", List.of("CUSTOMER"), "sid-old");
+
+        when(userRepository.findByKeycloakId(kcId)).thenReturn(Optional.of(user));
+        assertThatThrownBy(() -> authService.generateTransferCodeOnTrustedDevice(
+                jwt, null, new GenerateTransferCodeRequest("123456")))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.DEVICE_NOT_TRUSTED);
+
+        when(deviceRepository.findByUserIdAndDeviceId(userId, "dev-old")).thenReturn(Optional.of(trustedOld));
+        assertThatThrownBy(() -> authService.generateTransferCodeOnTrustedDevice(
+                jwt, "dev-old", new GenerateTransferCodeRequest("999999")))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_PIN_CODE);
+        verify(otpChallengeService).recordPinFailure(userId);
+
+        Instant expiresAt = Instant.parse("2026-11-30T10:00:00Z");
+        when(otpChallengeService.createOldDeviceTransferCode(userId, "dev-old"))
+                .thenReturn(new OtpChallengeService.CreatedOldDeviceTransferCode("654321", 300L, expiresAt));
+
+        DeviceTransferCodeDto codeDto = authService.generateTransferCodeOnTrustedDevice(
+                jwt, "dev-old", new GenerateTransferCodeRequest("123456"));
+        assertThat(codeDto.code()).isEqualTo("654321");
+        assertThat(codeDto.expiresInSeconds()).isEqualTo(300L);
+        verify(otpChallengeService).clearPinFailures(userId);
+    }
+
+    @Test
+    void cancelDeviceTransferLogsOutTemporaryKeycloakSession() {
+        OtpChallengeService.DeviceTransferVerifyChallenge pending =
+                new OtpChallengeService.DeviceTransferVerifyChallenge(
+                        UUID.randomUUID(), UUID.randomUUID(), "0912345678",
+                        "dev-new", "Safari", "ref-temp", "Chrome", 0
+                );
+        when(otpChallengeService.cancelDeviceTransferVerifyQuietly("transfer-cancel"))
+                .thenReturn(Optional.of(pending));
+
+        authService.cancelDeviceTransfer(new CancelDeviceTransferRequest("transfer-cancel"));
+
+        verify(keycloakAuthClient).logoutQuietly("ref-temp");
+    }
+
+    @Test
+    void verifyDeviceInitialBindingWithoutOldDeviceStillCompletesDirectly() {
+        UUID kcId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UserEntity user = UserEntity.builder()
+                .id(userId).keycloakId(kcId).phoneNumber("0987654312")
+                .fullName("Khách hàng").passwordHash("[KEYCLOAK_MANAGED]")
+                .pinCodeHash("hash").status(UserStatus.ACTIVE).build();
+
+        OtpChallengeService.DeviceVerifyChallenge chal = new OtpChallengeService.DeviceVerifyChallenge(
+                userId, kcId, "0987654312", "new-phone", "iPhone", "otp-hash", "ref-old", false, 0
+        );
+
+        when(otpChallengeService.verifyDeviceChallenge(eq("chal-123"), eq("654321"), any())).thenReturn(chal);
+        when(keycloakAuthClient.refreshToken("ref-old"))
+                .thenReturn(new KeycloakTokenResponse("acc-new", "ref-new", 300L, 1800L, "Bearer", "openid", null));
+        when(jwtDecoder.decode("acc-new")).thenReturn(mockJwt(kcId, "0987654312", List.of("CUSTOMER"), "sid-new"));
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(deviceRepository.findAllByUserIdAndTrustedTrueOrderByLastSignedInAtDesc(userId)).thenReturn(List.of());
+        when(deviceRepository.findByUserIdAndDeviceId(userId, "new-phone")).thenReturn(Optional.empty());
+        when(keycloakAdminClient.revokeOtherUserSessionsQuietly(kcId, "sid-new")).thenReturn(List.of());
+        when(ekycProfileRepository.findByUserId(userId)).thenReturn(Optional.empty());
+        when(accountRepository.findAllByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of());
+        when(deviceRepository.findAllByUserIdOrderByLastSignedInAtDesc(userId)).thenReturn(List.of());
+
+        AuthResponse res = authService.verifyDevice(new VerifyDeviceRequest("chal-123", "654321"));
+
+        assertThat(res.status()).isEqualTo("AUTHENTICATED");
+        assertThat(res.accessToken()).isEqualTo("acc-new");
+        verify(deviceRepository).save(argThat(d -> d.isTrusted() && "new-phone".equals(d.getDeviceId())));
     }
 
     @Test
@@ -497,6 +624,33 @@ class AuthServiceTest {
         authService.revokeDevice(jwt, "dev-old", oldRecordId.toString());
         assertThat(unnamedTrusted.isTrusted()).isFalse();
         verify(deviceRepository).save(unnamedTrusted);
+    }
+
+    @Test
+    void getMeFiltersInternalIdentityProviderRolesFromUserSummary() {
+        UUID kcId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UserEntity user = UserEntity.builder()
+                .id(userId).keycloakId(kcId).phoneNumber("0912345678")
+                .fullName("Nguyen Van A").passwordHash("[KEYCLOAK_MANAGED]")
+                .pinCodeHash("hash").status(UserStatus.ACTIVE).build();
+        DeviceEntity trustedDevice = DeviceEntity.builder()
+                .id(UUID.randomUUID()).user(user).deviceId("dev-1")
+                .deviceName("Chrome").trusted(true).lastSignedInAt(Instant.now()).build();
+
+        when(userRepository.findByKeycloakId(kcId)).thenReturn(Optional.of(user));
+        when(deviceRepository.findByUserIdAndDeviceId(userId, "dev-1")).thenReturn(Optional.of(trustedDevice));
+        when(accountRepository.findAllByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of());
+        when(deviceRepository.findAllByUserIdOrderByLastSignedInAtDesc(userId)).thenReturn(List.of(trustedDevice));
+
+        Jwt jwt = mockJwt(
+                kcId,
+                "0912345678",
+                List.of("default-roles-shanchi_realm", "offline_access", "uma_authorization", "CUSTOMER", " ")
+        );
+
+        AuthResponse res = authService.getMe(jwt, "dev-1");
+        assertThat(res.user().roles()).containsExactly("CUSTOMER");
     }
 
     private Jwt mockJwt(UUID subject, String username, List<String> roles) {

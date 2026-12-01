@@ -17,6 +17,8 @@ public record AuthResponse(
         List<AccountDto> accounts,
         List<DeviceDto> devices,
         ChallengeDto challenge,
-        DeviceSwitchPromptDto deviceSwitch
+        DeviceSwitchPromptDto deviceSwitch,
+        DeviceTransferChallengeDto deviceTransfer,
+        PendingTransferNoticeDto pendingTransfer
 ) {
 }

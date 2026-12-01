@@ -28,11 +28,7 @@ export function OtpChallengeBanner({ challenge, onFillDevOtp, children }: OtpCha
             Điền nhanh
           </button>
         </div>
-      ) : (
-        <div className="mt-1.5 text-[0.78rem] text-[#555]">
-          Mã OTP hợp lệ đã được in trong log Backend (<code>[OTP-SMS]</code>).
-        </div>
-      )}
+      ) : null}
     </AlertBanner>
   );
 }

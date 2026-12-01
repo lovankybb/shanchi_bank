@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import type { ComponentPropsWithRef, ReactNode } from 'react';
 import { Link, type LinkProps } from 'react-router-dom';
 
 export type BannerVariant = 'error' | 'success' | 'info';
@@ -68,15 +68,15 @@ const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
     'border border-rule bg-surface text-heading rounded-lg px-3.5 py-2 text-[0.85rem] font-semibold cursor-pointer transition-colors hover:not-disabled:bg-[#f5f5f5] hover:not-disabled:border-ink disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2',
 };
 
-interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface ButtonProps extends ComponentPropsWithRef<'button'> {
   variant?: ButtonVariant;
 }
 
 /**
  * Shared button primitive with explicit non-submit default and variant styling.
  */
-export function Button({ variant = 'primary', type = 'button', className = '', ...props }: ButtonProps) {
-  return <button type={type} className={`${BUTTON_VARIANTS[variant]} ${className}`.trim()} {...props} />;
+export function Button({ variant = 'primary', type = 'button', className = '', ref, ...props }: ButtonProps) {
+  return <button ref={ref} type={type} className={`${BUTTON_VARIANTS[variant]} ${className}`.trim()} {...props} />;
 }
 
 interface CenteredActionLinkProps extends LinkProps {
@@ -100,11 +100,12 @@ export function CenteredActionLink({ uppercase = false, className = '', children
   );
 }
 
-export type BadgeTone = 'neutral' | 'success';
+export type BadgeTone = 'neutral' | 'success' | 'warning';
 
 const BADGE_TONES: Record<BadgeTone, string> = {
   neutral: 'bg-[#ededed] text-heading',
   success: 'bg-success-bg text-success',
+  warning: 'bg-[#fef3c7] text-[#92400e]',
 };
 
 interface BadgeProps {
@@ -127,17 +128,18 @@ interface DashboardCardProps {
   id?: string;
   title: string;
   headerRight?: ReactNode;
+  className?: string;
   children: ReactNode;
 }
 
 /**
  * Surface card container with consistent header typography used on the dashboard.
  */
-export function DashboardCard({ id, title, headerRight, children }: DashboardCardProps) {
+export function DashboardCard({ id, title, headerRight, className = '', children }: DashboardCardProps) {
   return (
     <section
       id={id}
-      className="rounded-[14px] border border-[#ebebeb] bg-surface px-6 py-[22px] shadow-web-card"
+      className={`rounded-[14px] border border-[#ebebeb] bg-surface px-6 py-[22px] shadow-web-card ${className}`.trim()}
     >
       <div className="mb-[18px] flex items-center justify-between gap-3">
         <h2 className="text-base font-bold text-heading">{title}</h2>

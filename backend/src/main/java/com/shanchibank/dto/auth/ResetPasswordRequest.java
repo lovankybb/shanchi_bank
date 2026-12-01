@@ -4,7 +4,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 
 public record ResetPasswordRequest(
-        @NotBlank(message = "Thiếu challengeId")
+        @NotBlank(message = "Thiếu mã phiên xác thực")
         String challengeId,
 
         @NotBlank(message = "Mã OTP không được để trống")

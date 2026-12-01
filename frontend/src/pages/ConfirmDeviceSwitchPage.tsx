@@ -3,16 +3,7 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import { AuthLayout } from '../components/AuthLayout';
 import { AlertBanner, Button } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
-
-function formatDateTime(iso?: string | null): string {
-  if (!iso) return 'Chưa rõ';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return 'Chưa rõ';
-  return new Intl.DateTimeFormat('vi-VN', {
-    dateStyle: 'short',
-    timeStyle: 'short',
-  }).format(d);
-}
+import { formatDateTime } from '../utils/format';
 
 export function ConfirmDeviceSwitchPage() {
   const navigate = useNavigate();
@@ -72,7 +63,7 @@ export function ConfirmDeviceSwitchPage() {
             <dd className="flex flex-col gap-1 text-heading">
               <strong>{currentDevice.deviceName || 'Không xác định'}</strong>
               <span className="text-xs text-secondary">
-                Đăng nhập gần nhất: {formatDateTime(currentDevice.lastSignedInAt)}
+                Đăng nhập gần nhất: {formatDateTime(currentDevice.lastSignedInAt, 'Chưa rõ')}
               </span>
             </dd>
           </div>

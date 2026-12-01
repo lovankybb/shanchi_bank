@@ -3,8 +3,10 @@ target/
 out/
 dist/
 node_modules/
-.env.local
 *.log
+
+# Environment files
+.env*
 
 # Keep .idea project files out of untracked noise if desired, or only workspace state
 .idea/workspace.xml
